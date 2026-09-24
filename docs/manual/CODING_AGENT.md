@@ -1,6 +1,6 @@
 # Coding Agent Guide
 
-**Updated:** 2026-07-31
+**Updated:** 2026-09-24
 **Project:** Timekeeper - 勤怠管理システム
 
 ## Purpose
@@ -10,11 +10,11 @@
 
 ## Reading Order
 
-実装前は次の順で確認します。
+変更対象に応じて、次を確認します。
 
 1. ルート `AGENTS.md`
 2. この `docs/manual/CODING_AGENT.md`
-3. 該当サブディレクトリの `AGENTS.md`
+3. 該当サブディレクトリの `AGENTS.md`（そのレイヤーを変更する場合）
 4. 複雑タスクなら `ExecPlan`
 5. `1から作り直す` / `再設計` / `rebuild` 系の作業なら `docs/design-docs/rebuild-architecture.md`
 
@@ -65,8 +65,8 @@
 ## Non-Negotiables
 
 - ソースコード管理は `git` で行う
-- 変更前後で relevant test を必ず回す
-- 新規挙動は test 先行で固定する
+- 挙動を変える場合は relevant test を変更前後で回し、新規挙動は test 先行で固定する
+- 文書・設定のみの変更では、対応する契約検証を優先する
 - GitHub Issue / PR を作成する場合は `.github/ISSUE_TEMPLATE/` と `.github/PULL_REQUEST_TEMPLATE.md` を参照する
 - SQLx migration は既存ファイル編集でなく新規追加
 - 重い DB ロジックを handler に溜めない

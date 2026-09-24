@@ -8,7 +8,7 @@
 ## Principles
 
 - 1 つの共通入口を使う
-- 最小 stage から順に上げる
+- 変更 seam に近い最小 stage から始め、残るリスクに応じて検証を広げる
 - live 環境前提の検証と local test を分ける
 - issue / PR には stage 名と結果を書く
 
