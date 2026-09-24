@@ -9,6 +9,10 @@
 - 実装中はチェックボックスを更新し、未完了の作業を残す
 - テスト成功の節目ごとに `git status` を確認し、必要な差分だけを conventional commit で記録する
 
+# EP-20260925-e2e-acceptance-policy
+
+**実装完了・検証済み** — 詳細: [`docs/exec-plans/completed/EP-20260925-e2e-acceptance-policy.md`](../docs/exec-plans/completed/EP-20260925-e2e-acceptance-policy.md)。E2E 受け入れ方針と既存ブラウザ経路の後付け検証。
+
 # EP-20260731-data-retention-enforcement
 
 **Active** — 詳細: [`docs/exec-plans/active/EP-20260731-data-retention-enforcement.md`](../docs/exec-plans/active/EP-20260731-data-retention-enforcement.md)。保存期間設定、legal hold、削除要求のatomicなアクセス停止・匿名化、期限満了 purge workerを実装する。

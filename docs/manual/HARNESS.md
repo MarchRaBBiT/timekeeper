@@ -9,6 +9,7 @@
 
 - 1 つの共通入口を使う
 - 変更 seam に近い最小 stage から始め、残るリスクに応じて検証を広げる
+- 主要な利用者フローは browser E2E の green を最終受け入れとし、計算・認可・DB 不変条件には必要な統合・ユニットテストを残す
 - live 環境前提の検証と local test を分ける
 - issue / PR には stage 名と結果を書く
 
@@ -137,7 +138,7 @@ BACKEND_BASE_URL=http://localhost:3000 bash scripts/harness.sh api-smoke
 FRONTEND_BASE_URL=https://localhost:8080 bash scripts/harness.sh frontend-login
 ```
 
-内部では [scripts/test_frontend_login.mjs](../../scripts/test_frontend_login.mjs) を使います。
+内部では [scripts/test_frontend_login.mjs](../../scripts/test_frontend_login.mjs) を使い、未認証時の保護ルート、ログイン後のダッシュボード・勤怠・申請画面、ログアウト後の保護ルートを確認します。データ作成を伴わないため繰り返し実行できます。管理者アカウントは `E2E_ADMIN_USER` / `E2E_ADMIN_PASS` で指定できます（既定: ローカル seed の `admin` / `admin123`）。
 
 ## Suite Execution Model
 
@@ -187,7 +188,7 @@ repo-wide の formatting / lint gate です。
 
 ### `smoke`
 
-最小限の end-to-end 確認です。
+主要な読み取りフローを含む最小限の end-to-end 確認です。
 
 1. `doctor`
 2. `backend-unit`
@@ -215,10 +216,11 @@ bash scripts/harness.sh fmt-check
 bash scripts/harness.sh backend-unit
 ```
 
-必要なら:
+影響する利用者フローの E2E と、必要な統合テストを追加します:
 
 ```bash
 bash scripts/harness.sh backend-integration
+bash scripts/harness.sh frontend-login
 ```
 
 ### Auth / routing / cookie / refresh 変更

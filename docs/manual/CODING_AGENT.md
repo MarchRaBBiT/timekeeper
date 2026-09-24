@@ -29,7 +29,14 @@
 - API contract: `docs/design-docs/backend-api-catalog.md`
 - Validation: `scripts/harness.sh`
 
-既存 endpoint や画面の互換性を壊さず、変更 seam に近い test を追加・更新してください。
+既存 endpoint や画面の互換性を壊さず、利用者フローの E2E と変更 seam に近い test を追加・更新してください。
+
+## Testing Policy
+
+- 主要な利用者フローは E2E の期待結果を受け入れ基準にする
+- ユニットテストは、E2E では組合せや境界値を確実・効率的に確認しにくいロジックに絞る
+- 認可、API 契約、DB transaction・制約などは、E2E で観測しにくい不変条件を統合テストで確認する。既存の有効な統合テストは、画面 E2E の有無だけを理由に削除しない
+- 新しい機能・修正では先に期待挙動のテストを書き、失敗を確認してから実装し、最後に関連テストをすべて通す。今回の既存機能への E2E 拡充だけは後付けとする
 
 ### Rebuild Mode
 

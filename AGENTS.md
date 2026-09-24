@@ -54,8 +54,8 @@
 
 1. この入口を確認し、変更対象に関係する規約とコードを読む。再構築作業では `docs/design-docs/rebuild-architecture.md` も確認する
 2. 複数レイヤーや長時間の作業では `ExecPlan` を作る。小さな修正では省く
-3. 挙動変更には最小の再現・test を先に用意し、実装する。文書や設定だけの変更は対応する契約検証を使う
-4. 変更 seam に近い harness stage を通し、追加検証は残るリスクに応じて選ぶ
+3. 機能追加・bug fix は利用者の期待挙動を示す test を先に用意して失敗を確認し、その後に実装する。今回は既存機能への E2E 後付けを例外とする
+4. 変更 seam に近い harness stage から検証し、影響する主要フローの E2E を最終的な受け入れ判定に使う。文書や設定だけの変更は対応する契約検証を使う
 5. 差分を確認して `git commit` し、関連 issue / PR / plan があれば実測結果を記録する
 
 ## GPT-6 Codex
@@ -94,9 +94,9 @@
 12. `api-smoke`
    - live backend に対する API スモーク
 13. `frontend-login`
-   - live frontend に対する Playwright login smoke
+   - live frontend に対する Playwright E2E（未認証ガード、ログイン、勤怠・申請画面、ログアウト）
 14. `smoke`
-   - doctor / backend unit / live API / frontend login を束ねた最小 end-to-end 検証
+   - doctor / backend unit / live API / frontend E2E を束ねた最小検証
 15. `full`
    - 上記を束ねた統合実行
 
@@ -120,7 +120,7 @@ bash scripts/harness.sh full
 
 該当する条件を満たしたときに完了とみなします。実行できない検証は理由を報告します。
 
-- 挙動変更には期待挙動を示す test がある
+- 主要な利用者フローの変更には期待挙動を示す E2E があり、最終的に green。E2E だけでは確認しにくい計算、認可、DB 不変条件は必要な統合・ユニットテストでも確認する
 - 変更 seam に対応する harness stage が green
 - docs / harness / architecture 変更では `docs-check` と `harness-contract` が green
 - Rust コード変更では `cargo fmt --all --check` と関連する clippy stage が通る

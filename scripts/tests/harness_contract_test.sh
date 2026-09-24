@@ -61,7 +61,7 @@ reset_fixture
 sed -i \
   '0,/EP-20260730-lan-manual-testbed.md/{s//missing.md/g;}' \
   "$fixture_root/repo/.agent/PLANS.md"
-expect_failure ".agent/PLANS.md: missing link target: ../docs/exec-plans/active/missing.md"
+expect_failure ".agent/PLANS.md: missing link target: ../docs/exec-plans/completed/missing.md"
 
 reset_fixture
 mkdir -p "$fixture_root/repo/docs/with spaces"

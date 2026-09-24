@@ -69,7 +69,7 @@ live backend の wiring を確認する。
 
 ### `frontend-login`
 
-browser / routing / auth cookie / redirect の結線を確認する。
+browser / routing / auth cookie / redirect に加え、保護された勤怠・申請画面の読み取り経路を E2E で確認する。データ更新を伴う機能変更には、その利用者フローの E2E を別途追加する。
 
 ### `full`
 
