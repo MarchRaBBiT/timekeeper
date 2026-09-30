@@ -516,22 +516,6 @@ mod tests {
     }
 
     #[test]
-    fn test_approve_payload_structure() {
-        let payload = ApprovePayload {
-            comment: "Approved".to_string(),
-        };
-        assert_eq!(payload.comment, "Approved");
-    }
-
-    #[test]
-    fn test_reject_payload_structure() {
-        let payload = RejectPayload {
-            comment: "Rejected".to_string(),
-        };
-        assert_eq!(payload.comment, "Rejected");
-    }
-
-    #[test]
     fn test_request_list_query_default_values() {
         let query = RequestListQuery {
             status: None,

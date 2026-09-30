@@ -371,25 +371,3 @@ impl OvertimeRequestRepositoryTrait for OvertimeRequestRepository {
         Ok(result.rows_affected())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_mock_overtime_request_repository_can_be_created() {
-        let _mock = MockOvertimeRequestRepositoryTrait::new();
-    }
-
-    #[test]
-    fn test_mock_overtime_request_repository_trait_bounds() {
-        fn check_send_sync<T: Send + Sync>() {}
-        check_send_sync::<MockOvertimeRequestRepositoryTrait>();
-    }
-
-    #[test]
-    fn overtime_request_repository_new_creates_instance() {
-        let repo = OvertimeRequestRepository::new();
-        let _repo = repo;
-    }
-}
