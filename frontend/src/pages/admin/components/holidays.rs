@@ -971,6 +971,7 @@ mod host_tests {
 
     #[test]
     fn holiday_management_section_renders() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_to_string(move || {
             let repo = AdminRepository::new_with_client(std::rc::Rc::new(ApiClient::new()));
             let allowed = create_memo(|_| false);
@@ -990,6 +991,7 @@ mod host_tests {
 
     #[test]
     fn filter_date_parsing_and_window_validation() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         assert_eq!(
             parse_optional_filter_date(
                 "   ",
@@ -1119,6 +1121,7 @@ mod host_tests {
 
     #[test]
     fn helper_import_and_page_bounds_messages_cover_edges() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         assert_eq!(
             import_result_message(0),
             rust_i18n::t!("admin_components.holidays.feedback.none_to_import")
@@ -1149,6 +1152,7 @@ mod host_tests {
 
     #[test]
     fn helper_feedback_and_import_candidate_selection_cover_branches() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let created = crate::api::HolidayResponse {
             id: "h1".into(),
             holiday_date: NaiveDate::from_ymd_opt(2026, 1, 1).expect("valid"),
@@ -1397,6 +1401,7 @@ mod host_tests {
 
     #[test]
     fn helper_effect_and_dispatch_paths_cover_state_updates() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         with_local_runtime(|| {
             let runtime = leptos::create_runtime();
             let holiday_message = create_rw_signal(None::<String>);

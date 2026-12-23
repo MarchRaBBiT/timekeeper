@@ -325,25 +325,3 @@ impl HolidayRepositoryTrait for HolidayRepository {
         Ok((items, total))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_mock_holiday_repository_can_be_created() {
-        let _mock = MockHolidayRepositoryTrait::new();
-    }
-
-    #[test]
-    fn test_mock_holiday_repository_trait_bounds() {
-        fn check_send_sync<T: Send + Sync>() {}
-        check_send_sync::<MockHolidayRepositoryTrait>();
-    }
-
-    #[test]
-    fn holiday_repository_new_creates_instance() {
-        let repo = HolidayRepository::new();
-        let _repo = repo;
-    }
-}

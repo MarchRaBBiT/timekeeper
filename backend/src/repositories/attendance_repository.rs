@@ -317,25 +317,3 @@ impl AttendanceRepositoryTrait for AttendanceRepository {
         Ok((total_work_hours, total_work_days))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_mock_attendance_repository_can_be_created() {
-        let _mock = MockAttendanceRepositoryTrait::new();
-    }
-
-    #[test]
-    fn test_mock_attendance_repository_trait_bounds() {
-        fn check_send_sync<T: Send + Sync>() {}
-        check_send_sync::<MockAttendanceRepositoryTrait>();
-    }
-
-    #[test]
-    fn attendance_repository_new_creates_instance() {
-        let repo = AttendanceRepository::new();
-        let _repo = repo;
-    }
-}

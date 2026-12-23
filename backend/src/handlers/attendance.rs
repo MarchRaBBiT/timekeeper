@@ -791,20 +791,6 @@ mod tests {
     }
 
     #[test]
-    fn test_clock_in_request_structure() {
-        let date = NaiveDate::from_ymd_opt(2024, 1, 15);
-        let request = ClockInRequest { date };
-        assert_eq!(request.date, date);
-    }
-
-    #[test]
-    fn test_clock_out_request_structure() {
-        let date = NaiveDate::from_ymd_opt(2024, 1, 15);
-        let request = ClockOutRequest { date };
-        assert_eq!(request.date, date);
-    }
-
-    #[test]
     fn parse_attendance_id_accepts_uuid_strings() {
         let id = AttendanceId::new();
 

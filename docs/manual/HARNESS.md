@@ -8,7 +8,8 @@
 ## Principles
 
 - 1 つの共通入口を使う
-- 最小 stage から順に上げる
+- 変更 seam に近い最小 stage から始め、残るリスクに応じて検証を広げる
+- 主要な利用者フローは browser E2E の green を最終受け入れとし、計算・認可・DB 不変条件には必要な統合・ユニットテストを残す
 - live 環境前提の検証と local test を分ける
 - issue / PR には stage 名と結果を書く
 
@@ -67,6 +68,27 @@ cargo fmt --all --check
 
 ```bash
 cargo test -p timekeeper-backend --lib
+```
+
+### `domain-proofs`
+
+```bash
+cargo test -p timekeeper-domain
+cargo kani -p timekeeper-domain -j 4 --output-format terse
+```
+
+`crates/domain` のテストと、[Kani](https://model-checking.github.io/kani/) による勤怠区分の証明を実行します。`crates/domain` を変更したら実行してください。証明は 4 並列で約 3 分かかります。
+
+証明とテストは確認する範囲が違うため、両方を通します。
+
+- 証明（`#[cfg(kani)]` の `proofs.rs`）: 休憩の控除、深夜分、日次・週次の区分、flex 清算の計算を、範囲内の全入力で確認する。休憩は 3 件まで、勤務は翌日末までに限る
+- テスト（`crates/domain/tests/`）: 日時から整数への変換、休憩の並べ替え、複数日の受け渡しなど、証明が扱わない部分を具体例で確認する
+
+Kani が無い環境では skip せず fail します。初回だけ次を実行してください。
+
+```bash
+cargo install --locked kani-verifier --version 0.69.0
+cargo kani setup
 ```
 
 ### `backend-integration`
@@ -137,7 +159,7 @@ BACKEND_BASE_URL=http://localhost:3000 bash scripts/harness.sh api-smoke
 FRONTEND_BASE_URL=https://localhost:8080 bash scripts/harness.sh frontend-login
 ```
 
-内部では [scripts/test_frontend_login.mjs](../../scripts/test_frontend_login.mjs) を使います。
+内部では [scripts/test_frontend_login.mjs](../../scripts/test_frontend_login.mjs) を使い、未認証時の保護ルート、ログイン後のダッシュボード・勤怠・申請画面、ログアウト後の保護ルートを確認します。データ作成を伴わないため繰り返し実行できます。管理者アカウントは `E2E_ADMIN_USER` / `E2E_ADMIN_PASS` で指定できます（既定: ローカル seed の `admin` / `admin123`）。
 
 ## Suite Execution Model
 
@@ -187,7 +209,7 @@ repo-wide の formatting / lint gate です。
 
 ### `smoke`
 
-最小限の end-to-end 確認です。
+主要な読み取りフローを含む最小限の end-to-end 確認です。
 
 1. `doctor`
 2. `backend-unit`
@@ -201,9 +223,10 @@ repo の主要入口を一通り確認します。
 1. `doctor`
 2. `lint`
 3. `backend-unit`
-4. `backend-integration`
-5. `api-smoke`
-6. `frontend-login`
+4. `domain-proofs`
+5. `backend-integration`
+6. `api-smoke`
+7. `frontend-login`
 
 ## Typical Flows
 
@@ -215,10 +238,18 @@ bash scripts/harness.sh fmt-check
 bash scripts/harness.sh backend-unit
 ```
 
-必要なら:
+影響する利用者フローの E2E と、必要な統合テストを追加します:
 
 ```bash
 bash scripts/harness.sh backend-integration
+bash scripts/harness.sh frontend-login
+```
+
+### 勤怠区分など domain の変更
+
+```bash
+bash scripts/harness.sh fmt-check
+bash scripts/harness.sh domain-proofs
 ```
 
 ### Auth / routing / cookie / refresh 変更

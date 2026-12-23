@@ -94,6 +94,7 @@ mod host_tests {
 
     #[test]
     fn attendance_panel_renders_sections() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_with_router_to_string("http://localhost/", move || {
             provide_auth(Some(admin_user(true)));
             view! { <AttendancePanel /> }

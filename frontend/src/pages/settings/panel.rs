@@ -2172,8 +2172,8 @@ mod host_tests {
 
     #[test]
     fn helper_registration_label_and_signal_setters_cover_paths() {
+        let _locale = set_test_locale("en");
         with_runtime(|| {
-            let _locale = set_test_locale("en");
             let (write_value, set_write_value) = create_signal(String::new());
             set_write_signal(set_write_value, "updated".to_string());
             assert_eq!(write_value.get(), "updated");

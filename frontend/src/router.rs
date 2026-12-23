@@ -201,6 +201,7 @@ mod host_tests {
 
     #[test]
     fn app_root_renders_route_shell() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         with_local_runtime_async(|| async {
             let runtime = leptos::create_runtime();
             provide_context(RouterIntegrationContext::new(ServerIntegration {
@@ -216,6 +217,7 @@ mod host_tests {
 
     #[test]
     fn protected_views_render_with_auth_context() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_to_string(move || {
             provide_context(RouterIntegrationContext::new(ServerIntegration {
                 path: "http://localhost/dashboard".to_string(),

@@ -45,6 +45,7 @@ Usage:
   bash scripts/harness.sh harness-contract
   bash scripts/harness.sh fmt-check
   bash scripts/harness.sh backend-unit
+  bash scripts/harness.sh domain-proofs
   bash scripts/harness.sh backend-integration
   bash scripts/harness.sh backend-security-smoke
   bash scripts/harness.sh worker-once
@@ -155,6 +156,17 @@ run_backend_unit() {
   (cd "$ROOT_DIR" && cargo test -p timekeeper-backend --lib)
 }
 
+run_domain_proofs() {
+  log "stage=domain-proofs"
+  # Not skipped when Kani is missing: the unit tests these proofs replaced are gone, so a skip
+  # would report success for behaviour that nothing checked.
+  cargo kani --version >/dev/null 2>&1 \
+    || die "Kani is not installed (see docs/manual/HARNESS.md, domain-proofs section)"
+  # The proofs stop at the chrono boundary; the integration tests cover the conversion around it.
+  (cd "$ROOT_DIR" && cargo test -p timekeeper-domain)
+  (cd "$ROOT_DIR" && cargo kani -p timekeeper-domain -j 4 --output-format terse)
+}
+
 ensure_podman_socket() {
   # Podman socket が未起動の場合は activate する（Docker 未導入環境向け）
   if command -v systemctl &>/dev/null && command -v podman &>/dev/null; then
@@ -260,6 +272,7 @@ run_full() {
   run_doctor
   run_lint
   run_backend_unit
+  run_domain_proofs
   run_backend_integration
   run_api_smoke
   run_frontend_login
@@ -271,6 +284,7 @@ HARNESS_STAGES=(
   harness-contract run_harness_contract
   fmt-check run_fmt_check
   backend-unit run_backend_unit
+  domain-proofs run_domain_proofs
   backend-integration run_backend_integration
   backend-security-smoke run_backend_security_smoke
   worker-once run_worker_once

@@ -58,6 +58,10 @@ docs-only / harness-only 変更では最初にこの stage を回し、code lint
 
 ローカルコードのもっとも近い seam を確認する。
 
+### `domain-proofs`
+
+勤怠区分の計算を証明で、日時の変換と呼び出し側の受け渡しをテストで確認する。証明へ置き換えた単体テストは残っていないため、Kani が無い環境でも skip しない。
+
 ### `backend-integration`
 
 DB / migration / repository を含む境界を確認する。
@@ -69,7 +73,7 @@ live backend の wiring を確認する。
 
 ### `frontend-login`
 
-browser / routing / auth cookie / redirect の結線を確認する。
+browser / routing / auth cookie / redirect に加え、保護された勤怠・申請画面の読み取り経路を E2E で確認する。データ更新を伴う機能変更には、その利用者フローの E2E を別途追加する。
 
 ### `full`
 

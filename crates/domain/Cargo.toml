@@ -10,3 +10,6 @@ repository.workspace = true
 chrono.workspace = true
 chrono-tz = "0.8"
 thiserror.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }

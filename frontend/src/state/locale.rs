@@ -170,6 +170,7 @@ mod tests {
 
     #[test]
     fn use_locale_returns_default_without_context() {
+        let _locale = set_test_locale("en");
         with_runtime(|| {
             let (read, _write) = use_locale();
             assert_eq!(read.get().current, "en");

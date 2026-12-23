@@ -225,9 +225,7 @@ fn request_detail_rows(data: &Value, users: &[UserResponse]) -> Vec<(String, Str
         .iter()
         .filter_map(|&key| {
             let value = obj.get(key)?;
-            let formatted = if key == "user_id" {
-                format_user_field_value(users, value)?
-            } else if key == "approved_by" || key == "rejected_by" {
+            let formatted = if matches!(key, "user_id" | "approved_by" | "rejected_by") {
                 format_user_field_value(users, value)?
             } else {
                 format_field_value(key, value)?
@@ -517,6 +515,7 @@ mod host_tests {
 
     #[test]
     fn admin_requests_section_renders_empty_state() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_with_data(json!({
             "leave_requests": [],
             "overtime_requests": []
@@ -526,6 +525,7 @@ mod host_tests {
 
     #[test]
     fn admin_requests_section_renders_rows() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_with_data(json!({
             "leave_requests": [{
                 "id": "req-1",
@@ -542,6 +542,7 @@ mod host_tests {
 
     #[test]
     fn helper_flatten_rows_combines_leave_and_overtime() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let rows = flatten_request_rows(&json!({
             "leave_requests": [{
                 "id": "leave-1",

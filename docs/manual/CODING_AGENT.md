@@ -1,6 +1,6 @@
 # Coding Agent Guide
 
-**Updated:** 2026-07-31
+**Updated:** 2026-09-24
 **Project:** Timekeeper - 勤怠管理システム
 
 ## Purpose
@@ -10,11 +10,11 @@
 
 ## Reading Order
 
-実装前は次の順で確認します。
+変更対象に応じて、次を確認します。
 
 1. ルート `AGENTS.md`
 2. この `docs/manual/CODING_AGENT.md`
-3. 該当サブディレクトリの `AGENTS.md`
+3. 該当サブディレクトリの `AGENTS.md`（そのレイヤーを変更する場合）
 4. 複雑タスクなら `ExecPlan`
 5. `1から作り直す` / `再設計` / `rebuild` 系の作業なら `docs/design-docs/rebuild-architecture.md`
 
@@ -29,7 +29,15 @@
 - API contract: `docs/design-docs/backend-api-catalog.md`
 - Validation: `scripts/harness.sh`
 
-既存 endpoint や画面の互換性を壊さず、変更 seam に近い test を追加・更新してください。
+既存 endpoint や画面の互換性を壊さず、利用者フローの E2E と変更 seam に近い test を追加・更新してください。
+
+## Testing Policy
+
+- 主要な利用者フローは E2E の期待結果を受け入れ基準にする
+- ユニットテストは、E2E では組合せや境界値を確実・効率的に確認しにくいロジックに絞る
+- 入力の組合せが多い純粋な計算は Kani で証明できる。証明済みの計算に同じ内容の単体テストは重ねず、証明の対象外（日時の変換、呼び出し側の受け渡し）を具体例のテストで確認する
+- 認可、API 契約、DB transaction・制約などは、E2E で観測しにくい不変条件を統合テストで確認する。既存の有効な統合テストは、画面 E2E の有無だけを理由に削除しない
+- 新しい機能・修正では先に期待挙動のテストを書き、失敗を確認してから実装し、最後に関連テストをすべて通す。今回の既存機能への E2E 拡充だけは後付けとする
 
 ### Rebuild Mode
 
@@ -65,8 +73,8 @@
 ## Non-Negotiables
 
 - ソースコード管理は `git` で行う
-- 変更前後で relevant test を必ず回す
-- 新規挙動は test 先行で固定する
+- 挙動を変える場合は relevant test を変更前後で回し、新規挙動は test 先行で固定する
+- 文書・設定のみの変更では、対応する契約検証を優先する
 - GitHub Issue / PR を作成する場合は `.github/ISSUE_TEMPLATE/` と `.github/PULL_REQUEST_TEMPLATE.md` を参照する
 - SQLx migration は既存ファイル編集でなく新規追加
 - 重い DB ロジックを handler に溜めない

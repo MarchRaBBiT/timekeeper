@@ -371,25 +371,3 @@ impl LeaveRequestRepositoryTrait for LeaveRequestRepository {
         Ok(result.rows_affected())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_mock_leave_request_repository_can_be_created() {
-        let _mock = MockLeaveRequestRepositoryTrait::new();
-    }
-
-    #[test]
-    fn test_mock_leave_request_repository_trait_bounds() {
-        fn check_send_sync<T: Send + Sync>() {}
-        check_send_sync::<MockLeaveRequestRepositoryTrait>();
-    }
-
-    #[test]
-    fn leave_request_repository_new_creates_instance() {
-        let repo = LeaveRequestRepository::new();
-        let _repo = repo;
-    }
-}
