@@ -8,6 +8,9 @@ use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
 
 use crate::work_schedules::{ResolvedDayKind, ScheduleType};
 
+#[cfg(kani)]
+mod proofs;
+
 /// 就業規則マスタの 1 行分のパラメータ（Decision 11）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkRuleParameters {
