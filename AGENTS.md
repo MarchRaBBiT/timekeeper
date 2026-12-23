@@ -79,25 +79,27 @@
    - `cargo fmt --all --check`
 5. `backend-unit`
    - `cargo test -p timekeeper-backend --lib`
-6. `backend-integration`
+6. `domain-proofs`
+   - `cargo test -p timekeeper-domain` と Kani による勤怠区分の証明（Kani の導入が必要。詳細: [docs/manual/HARNESS.md](./docs/manual/HARNESS.md)）
+7. `backend-integration`
    - `cargo test -p timekeeper-backend --tests`
-7. `backend-security-smoke`
+8. `backend-security-smoke`
    - auth / lockout / rate-limit / password / mfa / session の focused `cargo test`（詳細: [docs/manual/HARNESS.md](./docs/manual/HARNESS.md)）
-8. `worker-once`
+9. `worker-once`
    - `lockout_notification_worker --once` を live Postgres/Redis に対して 1 回実行する運用 smoke（詳細: [docs/manual/HARNESS.md](./docs/manual/HARNESS.md)、[docs/manual/RUNBOOK.md](./docs/manual/RUNBOOK.md)）
-9. `clippy-backend`
+10. `clippy-backend`
    - `cargo clippy -p timekeeper-backend --all-targets -- -D warnings`
-10. `clippy-frontend`
+11. `clippy-frontend`
    - `cargo clippy -p timekeeper-frontend --all-targets -- -D warnings`
-11. `lint`
+12. `lint`
    - `docs-check + harness-contract + fmt-check + clippy-backend + clippy-frontend`
-12. `api-smoke`
+13. `api-smoke`
    - live backend に対する API スモーク
-13. `frontend-login`
+14. `frontend-login`
    - live frontend に対する Playwright E2E（未認証ガード、ログイン、勤怠・申請画面、ログアウト）
-14. `smoke`
+15. `smoke`
    - doctor / backend unit / live API / frontend E2E を束ねた最小検証
-15. `full`
+16. `full`
    - 上記を束ねた統合実行
 
 共通入口:
@@ -109,6 +111,7 @@ bash scripts/harness.sh docs-check
 bash scripts/harness.sh harness-contract
 bash scripts/harness.sh fmt-check
 bash scripts/harness.sh backend-unit
+bash scripts/harness.sh domain-proofs
 bash scripts/harness.sh backend-security-smoke
 bash scripts/harness.sh worker-once
 bash scripts/harness.sh lint

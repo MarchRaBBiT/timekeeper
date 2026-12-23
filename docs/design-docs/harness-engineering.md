@@ -58,6 +58,10 @@ docs-only / harness-only 変更では最初にこの stage を回し、code lint
 
 ローカルコードのもっとも近い seam を確認する。
 
+### `domain-proofs`
+
+勤怠区分の計算を証明で、日時の変換と呼び出し側の受け渡しをテストで確認する。証明へ置き換えた単体テストは残っていないため、Kani が無い環境でも skip しない。
+
 ### `backend-integration`
 
 DB / migration / repository を含む境界を確認する。

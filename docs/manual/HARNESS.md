@@ -70,6 +70,27 @@ cargo fmt --all --check
 cargo test -p timekeeper-backend --lib
 ```
 
+### `domain-proofs`
+
+```bash
+cargo test -p timekeeper-domain
+cargo kani -p timekeeper-domain -j 4 --output-format terse
+```
+
+`crates/domain` のテストと、[Kani](https://model-checking.github.io/kani/) による勤怠区分の証明を実行します。`crates/domain` を変更したら実行してください。証明は 4 並列で約 3 分かかります。
+
+証明とテストは確認する範囲が違うため、両方を通します。
+
+- 証明（`#[cfg(kani)]` の `proofs.rs`）: 休憩の控除、深夜分、日次・週次の区分、flex 清算の計算を、範囲内の全入力で確認する。休憩は 3 件まで、勤務は翌日末までに限る
+- テスト（`crates/domain/tests/`）: 日時から整数への変換、休憩の並べ替え、複数日の受け渡しなど、証明が扱わない部分を具体例で確認する
+
+Kani が無い環境では skip せず fail します。初回だけ次を実行してください。
+
+```bash
+cargo install --locked kani-verifier --version 0.69.0
+cargo kani setup
+```
+
 ### `backend-integration`
 
 ```bash
@@ -202,9 +223,10 @@ repo の主要入口を一通り確認します。
 1. `doctor`
 2. `lint`
 3. `backend-unit`
-4. `backend-integration`
-5. `api-smoke`
-6. `frontend-login`
+4. `domain-proofs`
+5. `backend-integration`
+6. `api-smoke`
+7. `frontend-login`
 
 ## Typical Flows
 
@@ -221,6 +243,13 @@ bash scripts/harness.sh backend-unit
 ```bash
 bash scripts/harness.sh backend-integration
 bash scripts/harness.sh frontend-login
+```
+
+### 勤怠区分など domain の変更
+
+```bash
+bash scripts/harness.sh fmt-check
+bash scripts/harness.sh domain-proofs
 ```
 
 ### Auth / routing / cookie / refresh 変更
