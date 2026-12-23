@@ -80,7 +80,7 @@
 5. `backend-unit`
    - `cargo test -p timekeeper-backend --lib`
 6. `domain-proofs`
-   - `cargo test -p timekeeper-domain` と Kani による勤怠区分の証明（Kani の導入が必要。詳細: [docs/manual/HARNESS.md](./docs/manual/HARNESS.md)）
+   - `cargo test -p timekeeper-domain` と Kani による勤怠区分・休暇台帳・勤務予定の証明（Kani の導入が必要。詳細: [docs/manual/HARNESS.md](./docs/manual/HARNESS.md)）
 7. `backend-integration`
    - `cargo test -p timekeeper-backend --tests`
 8. `backend-security-smoke`

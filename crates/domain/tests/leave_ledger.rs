@@ -1,8 +1,8 @@
 use chrono::NaiveDate;
 use timekeeper_domain::leave_ledger::{
     allocate_fifo, annual_obligations, derive_balance, grant_expiry_date, pending_expirations,
-    scheduled_grant_tenure_months, select_grant_rule, FifoAllocationError, LeaveGrantRule,
-    LeaveLedgerEvent, LeaveLedgerKind, LeaveObligationRule, ObligationStatus,
+    scheduled_grant_tenure_months, FifoAllocationError, LeaveLedgerEvent, LeaveLedgerKind,
+    LeaveObligationRule, ObligationStatus,
 };
 
 fn date(year: i32, month: u32, day: u32) -> NaiveDate {
@@ -51,18 +51,6 @@ fn empty_ledger_derives_zero_balance() {
     let balance = derive_balance(&[], date(2026, 7, 5));
     assert_eq!(balance.available_minutes, 0);
     assert!(balance.lots.is_empty());
-}
-
-#[test]
-fn grant_is_available_until_the_day_before_expiry() {
-    let events = vec![grant("lot-1", date(2024, 7, 1), date(2026, 7, 1), 4800)];
-
-    let day_before = derive_balance(&events, date(2026, 6, 30));
-    assert_eq!(day_before.available_minutes, 4800);
-
-    let on_expiry = derive_balance(&events, date(2026, 7, 1));
-    assert_eq!(on_expiry.available_minutes, 0);
-    assert!(on_expiry.lots[0].is_expired(date(2026, 7, 1)));
 }
 
 #[test]
@@ -211,44 +199,6 @@ fn adjust_opening_a_new_lot_behaves_like_a_grant_lot() {
 }
 
 #[test]
-fn select_grant_rule_picks_highest_tenure_at_or_below() {
-    let rules = vec![
-        LeaveGrantRule {
-            tenure_months: 6,
-            granted_days: 10,
-            expiry_months: 24,
-            day_equivalent_minutes: 480,
-        },
-        LeaveGrantRule {
-            tenure_months: 18,
-            granted_days: 11,
-            expiry_months: 24,
-            day_equivalent_minutes: 480,
-        },
-        LeaveGrantRule {
-            tenure_months: 78,
-            granted_days: 20,
-            expiry_months: 24,
-            day_equivalent_minutes: 480,
-        },
-    ];
-    assert!(select_grant_rule(&rules, 5).is_none());
-    assert_eq!(select_grant_rule(&rules, 6).expect("rule").granted_days, 10);
-    assert_eq!(
-        select_grant_rule(&rules, 17).expect("rule").granted_days,
-        10
-    );
-    assert_eq!(
-        select_grant_rule(&rules, 30).expect("rule").granted_days,
-        11
-    );
-    assert_eq!(
-        select_grant_rule(&rules, 150).expect("rule").granted_days,
-        20
-    );
-}
-
-#[test]
 fn scheduled_grant_tenure_matches_six_months_then_yearly() {
     let hire = date(2020, 4, 1);
     assert_eq!(
@@ -342,33 +292,18 @@ fn obligation_ignores_hour_leave_and_counts_half_leave_as_half_day() {
 }
 
 #[test]
-fn obligation_statuses_cover_ok_warning_at_risk_fulfilled() {
+fn obligation_window_applies_the_rule_days_to_the_calendar() {
     let base = date(2026, 1, 1);
-    let rule = obligation_rule();
-    let granted = vec![grant("lot-1", base, date(2028, 1, 1), 4800)];
+    let events = vec![grant("lot-1", base, date(2028, 1, 1), 4800)];
+    let on = |as_of| annual_obligations(&events, &obligation_rule(), as_of).remove(0);
 
-    // 残り 300 日超・未消化 → ok
-    let ok = annual_obligations(&granted, &rule, date(2026, 2, 1));
-    assert_eq!(ok[0].status, ObligationStatus::Ok);
+    // window 終端 2027-01-01 の 91 日前と 90 日前。
+    let before_lead = on(date(2026, 10, 2));
+    let at_lead = on(date(2026, 10, 3));
 
-    // window 終了まで 90 日以内 → warning
-    let warning = annual_obligations(&granted, &rule, date(2026, 11, 1));
-    assert_eq!(warning[0].status, ObligationStatus::Warning);
-
-    // 残り 2 日で 5 日必要 → at_risk
-    let at_risk = annual_obligations(&granted, &rule, date(2026, 12, 30));
-    assert_eq!(at_risk[0].status, ObligationStatus::AtRisk);
-
-    // 5 日消化済み → fulfilled
-    let mut fulfilled_events = granted.clone();
-    fulfilled_events.push(event(
-        "lot-1",
-        LeaveLedgerKind::Consume,
-        -480 * 5,
-        date(2026, 5, 1),
-    ));
-    let fulfilled = annual_obligations(&fulfilled_events, &rule, date(2026, 6, 1));
-    assert_eq!(fulfilled[0].status, ObligationStatus::Fulfilled);
+    assert_eq!(before_lead.required_minutes, 480 * 5);
+    assert_eq!(before_lead.status, ObligationStatus::Ok);
+    assert_eq!(at_lead.status, ObligationStatus::Warning);
 }
 
 #[test]

@@ -3,6 +3,9 @@ use std::{collections::BTreeSet, str::FromStr};
 use chrono::{NaiveDate, NaiveTime, Timelike};
 use chrono_tz::Tz;
 
+#[cfg(kani)]
+mod proofs;
+
 const MAX_PLANNED_BREAKS_PER_DAY: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
