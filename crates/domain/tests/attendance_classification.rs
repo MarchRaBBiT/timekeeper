@@ -120,6 +120,27 @@ fn build_intervals_merges_overlapping_breaks() {
 }
 
 #[test]
+fn build_intervals_accepts_breaks_in_any_order() {
+    let intervals = build_actual_intervals(
+        Some(at(2026, 7, 6, 9, 0)),
+        Some(at(2026, 7, 6, 18, 0)),
+        &[
+            (at(2026, 7, 6, 15, 0), Some(at(2026, 7, 6, 15, 15))),
+            (at(2026, 7, 6, 12, 0), Some(at(2026, 7, 6, 13, 0))),
+        ],
+    );
+
+    assert_eq!(
+        intervals,
+        vec![
+            interval(at(2026, 7, 6, 9, 0), at(2026, 7, 6, 12, 0)),
+            interval(at(2026, 7, 6, 13, 0), at(2026, 7, 6, 15, 0)),
+            interval(at(2026, 7, 6, 15, 15), at(2026, 7, 6, 18, 0)),
+        ]
+    );
+}
+
+#[test]
 fn build_intervals_returns_empty_for_in_progress_attendance() {
     assert!(build_actual_intervals(Some(at(2026, 7, 6, 9, 0)), None, &[]).is_empty());
     assert!(build_actual_intervals(None, Some(at(2026, 7, 6, 18, 0)), &[]).is_empty());
@@ -177,6 +198,21 @@ fn night_minutes_stop_at_five_am_for_work_continuing_past_the_band() {
 
     let result = classify_days(&days);
     assert_eq!(result[0].night_minutes, 60);
+}
+
+#[test]
+fn night_minutes_truncate_partial_minutes_on_each_side_of_midnight() {
+    // 23:00:30.9-0:30:30.5 → 0:00 の前が 59分29.1秒、後が 30分30.5秒。
+    let start = date(2026, 7, 6)
+        .and_hms_milli_opt(23, 0, 30, 900)
+        .expect("time");
+    let end = date(2026, 7, 7)
+        .and_hms_milli_opt(0, 30, 30, 500)
+        .expect("time");
+
+    let result = classify_days(&[workday(date(2026, 7, 6), 480, vec![interval(start, end)])]);
+    assert_eq!(result[0].night_minutes, 59 + 30);
+    assert_eq!(result[0].actual_minutes, 89);
 }
 
 // --- daily statutory judgment (Decision 4) -----------------------------------
@@ -338,14 +374,13 @@ fn legal_holiday_work_is_excluded_from_weekly_accumulation() {
 
 #[test]
 fn weekly_accumulation_resets_even_when_the_week_start_day_is_absent() {
-    // 前週金曜 2400分相当を積んだ後、日曜（週起算日）のデータが無くても
+    // 前週金曜 480分で週上限（480分）を使い切った後、日曜（週起算日）のデータが無くても
     // 翌週月曜で累積がリセットされること。
-    let days = vec![
+    let mut days = vec![
         workday(
             date(2026, 7, 10),
             420,
-            // 金曜に 2400 分相当の極端な勤務（週累積を使い切る）
-            vec![interval(at(2026, 7, 10, 0, 0), at(2026, 7, 11, 16, 0))],
+            vec![interval(at(2026, 7, 10, 9, 0), at(2026, 7, 10, 17, 0))],
         ),
         workday(
             date(2026, 7, 13),
@@ -353,6 +388,10 @@ fn weekly_accumulation_resets_even_when_the_week_start_day_is_absent() {
             vec![interval(at(2026, 7, 13, 9, 0), at(2026, 7, 13, 17, 0))],
         ),
     ];
+
+    for day in &mut days {
+        day.rules.statutory_weekly_minutes = 480;
+    }
 
     let result = classify_days(&days);
     // 月曜 480分は新しい週として週次法定外なし（日次480以内）。
@@ -371,13 +410,15 @@ fn week_start_date_honours_configured_start_weekday() {
 
 #[test]
 fn changing_week_start_weekday_resets_accumulation_at_the_new_boundary() {
-    // 月曜起算の規則で月火 960分、水曜から水曜起算の規則 → 水曜で週リセット。
+    // 月曜起算の規則で月火 960分（週上限）、水曜から水曜起算の規則 → 水曜で週リセット。
     let monday_rules = WorkRuleParameters {
         week_start_weekday: 1,
+        statutory_weekly_minutes: 960,
         ..default_rules()
     };
     let wednesday_rules = WorkRuleParameters {
         week_start_weekday: 3,
+        statutory_weekly_minutes: 960,
         ..default_rules()
     };
     let mut monday = workday(

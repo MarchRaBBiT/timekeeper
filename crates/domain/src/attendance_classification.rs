@@ -4,12 +4,18 @@
 //! 実労働区間の列（Decision 2）。出力は基本区分 4 種（所定内 / 法定内残業 /
 //! 法定外残業 / 法定休日）の partition と深夜 overlay の分値（整数分・丸めなし）。
 
-use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
 
 use crate::work_schedules::{ResolvedDayKind, ScheduleType};
 
+use arithmetic::{classify_day, subtract_breaks, DayMinutes, DayTreatment, NightBand, WeekTally};
+
+mod arithmetic;
 #[cfg(kani)]
 mod proofs;
+
+const NANOS_PER_SECOND: i128 = 1_000_000_000;
+const NANOS_PER_MINUTE: i128 = 60 * NANOS_PER_SECOND;
 
 /// 就業規則マスタの 1 行分のパラメータ（Decision 11）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,48 +84,16 @@ pub fn build_actual_intervals(
     let (Some(start), Some(end)) = (clock_in, clock_out) else {
         return Vec::new();
     };
-    if end <= start {
-        return Vec::new();
-    }
-
-    let mut clipped: Vec<(NaiveDateTime, NaiveDateTime)> = breaks
+    let mut completed: Vec<(NaiveDateTime, NaiveDateTime)> = breaks
         .iter()
         .filter_map(|(break_start, break_end)| break_end.map(|break_end| (*break_start, break_end)))
-        .filter_map(|(break_start, break_end)| {
-            let clipped_start = break_start.max(start);
-            let clipped_end = break_end.min(end);
-            (clipped_start < clipped_end).then_some((clipped_start, clipped_end))
-        })
         .collect();
-    clipped.sort();
+    completed.sort();
 
-    let mut merged: Vec<(NaiveDateTime, NaiveDateTime)> = Vec::new();
-    for (break_start, break_end) in clipped {
-        match merged.last_mut() {
-            Some(last) if break_start <= last.1 => {
-                if break_end > last.1 {
-                    last.1 = break_end;
-                }
-            }
-            _ => merged.push((break_start, break_end)),
-        }
-    }
-
-    let mut intervals = Vec::new();
-    let mut cursor = start;
-    for (break_start, break_end) in merged {
-        if cursor < break_start {
-            intervals.push(ActualWorkInterval {
-                start: cursor,
-                end: break_start,
-            });
-        }
-        cursor = cursor.max(break_end);
-    }
-    if cursor < end {
-        intervals.push(ActualWorkInterval { start: cursor, end });
-    }
-    intervals
+    subtract_breaks(start, end, completed)
+        .into_iter()
+        .map(|(start, end)| ActualWorkInterval { start, end })
+        .collect()
 }
 
 /// `week_start_weekday` を起算曜日として、`date` の属する週の開始日を返す（Decision 5）。
@@ -138,56 +112,37 @@ pub fn classify_days(days: &[ClassificationDayInput]) -> Vec<DailyClassification
     ordered.sort_by_key(|day| day.work_date);
 
     let mut results = Vec::with_capacity(ordered.len());
-    let mut weekly_cumulative: i64 = 0;
-    let mut current_week_start: Option<NaiveDate> = None;
+    let mut tally: Option<WeekTally<NaiveDate>> = None;
 
     for day in ordered {
-        let week_start = week_start_date(day.work_date, day.rules.week_start_weekday);
-        if current_week_start != Some(week_start) {
-            current_week_start = Some(week_start);
-            weekly_cumulative = 0;
-        }
-
         let actual: i64 = day.intervals.iter().map(ActualWorkInterval::minutes).sum();
-        let night = night_minutes(&day.intervals, day.rules.night_start, day.rules.night_end);
-        let mut classification = DailyClassification {
+        let (buckets, next_tally) = classify_day(
+            DayMinutes {
+                week: week_start_date(day.work_date, day.rules.week_start_weekday),
+                treatment: day_treatment(day),
+                actual,
+                expected: day.expected_work_minutes,
+                statutory_daily: day.rules.statutory_daily_minutes,
+                statutory_weekly: day.rules.statutory_weekly_minutes,
+            },
+            tally,
+        );
+        tally = Some(next_tally);
+
+        results.push(DailyClassification {
             work_date: day.work_date,
             schedule_type: day.schedule_type,
             actual_minutes: actual,
-            scheduled_minutes: 0,
-            statutory_within_minutes: 0,
-            statutory_excess_minutes: 0,
-            legal_holiday_minutes: 0,
-            night_minutes: night,
-        };
-
-        if is_legal_holiday(day) {
-            // Decision 6: 法定休日労働は全量。日次・週次の法定判定から除外する。
-            classification.legal_holiday_minutes = actual;
-        } else if day.schedule_type == ScheduleType::Flex {
-            // Decision 8: flex 日は日次・週次判定の対象外。清算期間単位で別途区分する。
-        } else {
-            // Decision 4: 日次法定判定（時系列累積で超過分を特定）。
-            let (within_daily, excess_daily) =
-                split_after_cumulative(&day.intervals, day.rules.statutory_daily_minutes);
-            let daily_excess: i64 = excess_daily.iter().map(ActualWorkInterval::minutes).sum();
-            let countable: i64 = within_daily.iter().map(ActualWorkInterval::minutes).sum();
-
-            // Decision 5: 週次累積は「日次法定外にならなかった分」のみを対象とする。
-            let available = (day.rules.statutory_weekly_minutes - weekly_cumulative).max(0);
-            let weekly_excess = (countable - available).max(0);
-            weekly_cumulative += countable - weekly_excess;
-
-            let excess = daily_excess + weekly_excess;
-            let remaining = actual - excess;
-            // Decision 7: 所定内 / 法定内残業は日次の分量比較。
-            let scheduled = remaining.min(day.expected_work_minutes.max(0));
-            classification.statutory_excess_minutes = excess;
-            classification.scheduled_minutes = scheduled;
-            classification.statutory_within_minutes = remaining - scheduled;
-        }
-
-        results.push(classification);
+            scheduled_minutes: buckets.scheduled,
+            statutory_within_minutes: buckets.statutory_within,
+            statutory_excess_minutes: buckets.statutory_excess,
+            legal_holiday_minutes: buckets.legal_holiday,
+            night_minutes: night_minutes(
+                &day.intervals,
+                day.rules.night_start,
+                day.rules.night_end,
+            ),
+        });
     }
     results
 }
@@ -227,6 +182,16 @@ pub fn classify_flex_period(
     }
 }
 
+fn day_treatment(day: &ClassificationDayInput) -> DayTreatment {
+    if is_legal_holiday(day) {
+        DayTreatment::LegalHoliday
+    } else if day.schedule_type == ScheduleType::Flex {
+        DayTreatment::Flex
+    } else {
+        DayTreatment::Regular
+    }
+}
+
 fn is_legal_holiday(day: &ClassificationDayInput) -> bool {
     u8::try_from(day.work_date.weekday().number_from_monday())
         .map(|weekday| weekday == day.rules.legal_holiday_weekday)
@@ -237,96 +202,33 @@ fn is_legal_holiday(day: &ClassificationDayInput) -> bool {
         )
 }
 
-/// 区間列を時系列に累積し、累積 `limit` 分を超えた時点で区間を分割する（Decision 4）。
-fn split_after_cumulative(
-    intervals: &[ActualWorkInterval],
-    limit: i64,
-) -> (Vec<ActualWorkInterval>, Vec<ActualWorkInterval>) {
-    let limit = limit.max(0);
-    let mut within = Vec::new();
-    let mut excess = Vec::new();
-    let mut cumulative: i64 = 0;
-    let mut ordered: Vec<ActualWorkInterval> = intervals.to_vec();
-    ordered.sort_by_key(|interval| interval.start);
-
-    for interval in ordered {
-        let length = interval.minutes();
-        if cumulative >= limit {
-            excess.push(interval);
-        } else if cumulative + length <= limit {
-            within.push(interval);
-        } else {
-            let split_at = interval.start + Duration::minutes(limit - cumulative);
-            within.push(ActualWorkInterval {
-                start: interval.start,
-                end: split_at,
-            });
-            excess.push(ActualWorkInterval {
-                start: split_at,
-                end: interval.end,
-            });
-        }
-        cumulative += length;
-    }
-    (within, excess)
-}
-
 /// 実労働区間列と暦日ごとの深夜帯の交差分（Decision 3）。
-///
-/// `night_start > night_end`（例: 22:00–翌 5:00）は日跨ぎ帯として扱う。
-/// `night_start == night_end` は空帯として扱う。
 fn night_minutes(
     intervals: &[ActualWorkInterval],
     night_start: NaiveTime,
     night_end: NaiveTime,
 ) -> i64 {
+    let band = NightBand {
+        start: nanos_since_midnight(night_start),
+        end: nanos_since_midnight(night_end),
+        ticks_per_minute: NANOS_PER_MINUTE,
+    };
     intervals
         .iter()
-        .map(|interval| night_overlap(interval, night_start, night_end))
+        .map(|interval| {
+            let work_start = nanos_since_midnight(interval.start.time());
+            band.overlap_minutes(
+                work_start,
+                work_start + nanos(interval.end - interval.start),
+            )
+        })
         .sum()
 }
 
-fn night_overlap(
-    interval: &ActualWorkInterval,
-    night_start: NaiveTime,
-    night_end: NaiveTime,
-) -> i64 {
-    if night_start == night_end {
-        return 0;
-    }
-    let mut total = 0;
-    let mut day = interval.start.date();
-    let last_day = interval.end.date();
-    while day <= last_day {
-        for (segment_start, segment_end) in night_segments(day, night_start, night_end) {
-            let overlap_start = interval.start.max(segment_start);
-            let overlap_end = interval.end.min(segment_end);
-            if overlap_start < overlap_end {
-                total += (overlap_end - overlap_start).num_minutes();
-            }
-        }
-        let Some(next) = day.succ_opt() else {
-            break;
-        };
-        day = next;
-    }
-    total
+fn nanos_since_midnight(time: NaiveTime) -> i128 {
+    i128::from(time.num_seconds_from_midnight()) * NANOS_PER_SECOND + i128::from(time.nanosecond())
 }
 
-fn night_segments(
-    day: NaiveDate,
-    night_start: NaiveTime,
-    night_end: NaiveTime,
-) -> Vec<(NaiveDateTime, NaiveDateTime)> {
-    let midnight = NaiveTime::from_hms_opt(0, 0, 0).expect("midnight is a valid time");
-    if night_start > night_end {
-        let mut segments = Vec::with_capacity(2);
-        if let Some(next_day) = day.succ_opt() {
-            segments.push((day.and_time(night_start), next_day.and_time(midnight)));
-        }
-        segments.push((day.and_time(midnight), day.and_time(night_end)));
-        segments
-    } else {
-        vec![(day.and_time(night_start), day.and_time(night_end))]
-    }
+fn nanos(duration: TimeDelta) -> i128 {
+    i128::from(duration.num_seconds()) * NANOS_PER_SECOND + i128::from(duration.subsec_nanos())
 }
