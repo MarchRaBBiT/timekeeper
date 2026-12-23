@@ -12,6 +12,12 @@
 
 use chrono::{Months, NaiveDate};
 
+use arithmetic::split_fifo;
+
+mod arithmetic;
+#[cfg(kani)]
+mod proofs;
+
 /// 台帳イベント種別。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LeaveLedgerKind {
@@ -218,23 +224,26 @@ pub fn allocate_fifo(
             available_minutes: balance.available_minutes,
         });
     }
-    let mut rest = amount_minutes;
-    let mut allocations = Vec::new();
-    for lot in balance.active_lots() {
-        if rest == 0 {
-            break;
-        }
-        let take = rest.min(lot.available_minutes(balance.as_of));
-        if take > 0 {
-            allocations.push(LotAllocation {
-                lot_id: lot.lot_id.clone(),
-                amount_minutes: take,
-            });
-            rest -= take;
-        }
-    }
-    debug_assert_eq!(rest, 0, "active lots must cover the checked total");
-    Ok(allocations)
+    let takes = split_fifo(
+        amount_minutes,
+        balance
+            .active_lots()
+            .map(|lot| lot.available_minutes(balance.as_of)),
+    );
+    debug_assert_eq!(
+        takes.iter().sum::<i64>(),
+        amount_minutes,
+        "active lots must cover the checked total"
+    );
+    Ok(balance
+        .active_lots()
+        .zip(takes)
+        .filter(|(_, take)| *take > 0)
+        .map(|(lot, take)| LotAllocation {
+            lot_id: lot.lot_id.clone(),
+            amount_minutes: take,
+        })
+        .collect())
 }
 
 /// 冪等な `expire` 補記のドラフト。`amount_minutes` は負値。

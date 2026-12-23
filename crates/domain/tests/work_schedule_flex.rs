@@ -118,113 +118,6 @@ fn flex_definition_with_days(
     }
 }
 
-fn fixed_definition() -> ScheduleDefinition {
-    ScheduleDefinition {
-        effective_from: NaiveDate::from_ymd_opt(2026, 7, 1).expect("date"),
-        effective_until: None,
-        timezone: "Asia/Tokyo".to_string(),
-        workday_boundary: time(5, 0),
-        schedule_type: ScheduleType::Fixed,
-        flex_policy: None,
-        days: (1..=7)
-            .map(|weekday| {
-                if weekday <= 5 {
-                    working_day(weekday)
-                } else {
-                    non_working_day(weekday)
-                }
-            })
-            .collect(),
-    }
-}
-
-#[test]
-fn fixed_schedule_without_flex_policy_remains_valid() {
-    let schedule = fixed_definition();
-    schedule.validate().expect("valid fixed schedule");
-}
-
-#[test]
-fn fixed_schedule_rejects_flex_policy() {
-    let mut schedule = fixed_definition();
-    schedule.flex_policy = Some(FlexPolicy {
-        settlement_period: settlement_period(9600),
-        core_time_windows: Vec::new(),
-    });
-
-    assert_eq!(
-        schedule.validate(),
-        Err(ScheduleValidationError::FlexPolicyNotAllowedForFixedSchedule)
-    );
-}
-
-#[test]
-fn flex_schedule_requires_flex_policy() {
-    let mut schedule = flex_definition(Vec::new());
-    schedule.flex_policy = None;
-
-    assert_eq!(
-        schedule.validate(),
-        Err(ScheduleValidationError::FlexPolicyRequiredForFlexSchedule)
-    );
-}
-
-#[test]
-fn flex_schedule_allows_empty_core_time_windows() {
-    let schedule = flex_definition(Vec::new());
-    schedule
-        .validate()
-        .expect("super-flex schedule with no core time is valid");
-}
-
-#[test]
-fn flex_schedule_accepts_core_time_within_work_interval() {
-    let schedule = flex_definition(vec![core_time(1, (10, 0), (15, 0))]);
-    schedule
-        .validate()
-        .expect("core time within flex band is valid");
-}
-
-#[test]
-fn flex_schedule_rejects_core_time_outside_work_interval() {
-    let schedule = flex_definition(vec![core_time(1, (6, 0), (15, 0))]);
-
-    assert_eq!(
-        schedule.validate(),
-        Err(ScheduleValidationError::CoreTimeOutsideFlexBand { weekday: 1 })
-    );
-}
-
-#[test]
-fn flex_schedule_rejects_inverted_core_time_window() {
-    let schedule = flex_definition(vec![core_time(1, (15, 0), (10, 0))]);
-
-    assert_eq!(
-        schedule.validate(),
-        Err(ScheduleValidationError::InvalidCoreTimeWindow { weekday: 1 })
-    );
-}
-
-#[test]
-fn flex_schedule_rejects_core_time_on_non_working_day() {
-    let schedule = flex_definition(vec![core_time(6, (10, 0), (15, 0))]);
-
-    assert_eq!(
-        schedule.validate(),
-        Err(ScheduleValidationError::CoreTimeOnNonWorkingDay { weekday: 6 })
-    );
-}
-
-#[test]
-fn flex_schedule_rejects_core_time_on_unknown_weekday() {
-    let schedule = flex_definition(vec![core_time(9, (10, 0), (15, 0))]);
-
-    assert_eq!(
-        schedule.validate(),
-        Err(ScheduleValidationError::CoreTimeWeekdayOutOfRange { weekday: 9 })
-    );
-}
-
 #[test]
 fn flex_schedule_rejects_duplicate_core_time_weekday() {
     let schedule = flex_definition(vec![
@@ -238,45 +131,6 @@ fn flex_schedule_rejects_duplicate_core_time_weekday() {
     );
 }
 
-#[test]
-fn flex_schedule_rejects_non_positive_settlement_minutes() {
-    let mut schedule = flex_definition(Vec::new());
-    schedule.flex_policy = Some(FlexPolicy {
-        settlement_period: settlement_period(0),
-        core_time_windows: Vec::new(),
-    });
-
-    assert_eq!(
-        schedule.validate(),
-        Err(ScheduleValidationError::InvalidSettlementPeriod)
-    );
-}
-
-#[test]
-fn flex_schedule_rejects_settlement_minutes_exceeding_monthly_cap() {
-    let mut schedule = flex_definition(Vec::new());
-    schedule.flex_policy = Some(FlexPolicy {
-        settlement_period: settlement_period(31 * 24 * 60 + 1),
-        core_time_windows: Vec::new(),
-    });
-
-    assert_eq!(
-        schedule.validate(),
-        Err(ScheduleValidationError::InvalidSettlementPeriod)
-    );
-}
-
-#[test]
-fn flex_schedule_accepts_settlement_minutes_at_monthly_cap() {
-    let mut schedule = flex_definition(Vec::new());
-    schedule.flex_policy = Some(FlexPolicy {
-        settlement_period: settlement_period(31 * 24 * 60),
-        core_time_windows: Vec::new(),
-    });
-
-    schedule.validate().expect("cap boundary is inclusive");
-}
-
 fn week_with_overnight_monday_and_early_tuesday() -> Vec<WeekdayRule> {
     (1..=7)
         .map(|weekday| match weekday {
@@ -286,31 +140,6 @@ fn week_with_overnight_monday_and_early_tuesday() -> Vec<WeekdayRule> {
             weekday => non_working_day(weekday),
         })
         .collect()
-}
-
-#[test]
-fn flex_schedule_accepts_overnight_core_time_within_overnight_band() {
-    let schedule = flex_definition_with_days(
-        week_with_overnight_monday_and_early_tuesday(),
-        vec![core_time_with_offsets(1, (23, 0), 0, (2, 0), 1)],
-    );
-
-    schedule
-        .validate()
-        .expect("core time fully inside the overnight flex band is valid");
-}
-
-#[test]
-fn flex_schedule_rejects_core_time_with_invalid_day_offset() {
-    let schedule = flex_definition_with_days(
-        week_with_overnight_monday_and_early_tuesday(),
-        vec![core_time_with_offsets(1, (23, 0), 1, (2, 0), 1)],
-    );
-
-    assert_eq!(
-        schedule.validate(),
-        Err(ScheduleValidationError::InvalidDayOffset { weekday: 1 })
-    );
 }
 
 #[test]

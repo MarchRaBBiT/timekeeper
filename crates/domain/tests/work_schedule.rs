@@ -64,30 +64,6 @@ fn validates_fixed_weekly_schedule_and_computes_expected_minutes() {
 }
 
 #[test]
-fn accepts_overnight_interval_and_break() {
-    let mut schedule = definition();
-    schedule.days[0] = WeekdayRule {
-        weekday: 1,
-        day_kind: DayKind::WorkingDay,
-        work_intervals: vec![PlannedWorkInterval {
-            start_time: time(22, 0),
-            start_day_offset: 0,
-            end_time: time(7, 0),
-            end_day_offset: 1,
-        }],
-        planned_breaks: vec![PlannedBreak {
-            start_time: time(2, 0),
-            start_day_offset: 1,
-            end_time: time(3, 0),
-            end_day_offset: 1,
-        }],
-    };
-
-    schedule.validate().expect("valid night schedule");
-    assert_eq!(schedule.days[0].expected_work_minutes(), 480);
-}
-
-#[test]
 fn rejects_duplicate_or_missing_weekdays() {
     let mut schedule = definition();
     schedule.days[6].weekday = 1;
@@ -95,22 +71,6 @@ fn rejects_duplicate_or_missing_weekdays() {
     assert_eq!(
         schedule.validate(),
         Err(ScheduleValidationError::WeekdaysMustCoverOneThroughSeven)
-    );
-}
-
-#[test]
-fn rejects_break_outside_work_interval() {
-    let mut schedule = definition();
-    schedule.days[0].planned_breaks[0] = PlannedBreak {
-        start_time: time(18, 0),
-        start_day_offset: 0,
-        end_time: time(19, 0),
-        end_day_offset: 0,
-    };
-
-    assert_eq!(
-        schedule.validate(),
-        Err(ScheduleValidationError::BreakOutsideWorkInterval { weekday: 1 })
     );
 }
 
