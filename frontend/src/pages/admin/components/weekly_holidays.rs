@@ -349,6 +349,7 @@ mod host_tests {
 
     #[test]
     fn helper_feedback_and_hint_cover_success_and_error_paths() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let created = sample_item();
         let (create_msg, create_err, reset_start) = weekly_create_feedback(Ok(created));
         assert_eq!(

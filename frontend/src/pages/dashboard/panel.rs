@@ -93,6 +93,7 @@ mod host_tests {
 
     #[test]
     fn dashboard_page_renders_sections() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         with_local_runtime_async(|| async {
             let runtime = leptos::create_runtime();
             let server = mock_server();

@@ -515,6 +515,7 @@ mod host_tests {
 
     #[test]
     fn admin_requests_section_renders_empty_state() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_with_data(json!({
             "leave_requests": [],
             "overtime_requests": []
@@ -524,6 +525,7 @@ mod host_tests {
 
     #[test]
     fn admin_requests_section_renders_rows() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_with_data(json!({
             "leave_requests": [{
                 "id": "req-1",
@@ -540,6 +542,7 @@ mod host_tests {
 
     #[test]
     fn helper_flatten_rows_combines_leave_and_overtime() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let rows = flatten_request_rows(&json!({
             "leave_requests": [{
                 "id": "leave-1",

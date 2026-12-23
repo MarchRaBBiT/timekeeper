@@ -713,6 +713,7 @@ mod host_tests {
 
     #[test]
     fn helper_feedback_mappings_cover_success_and_error() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let (upsert_ok_msg, upsert_ok_err) = attendance_upsert_feedback(Ok(()));
         assert_eq!(
             upsert_ok_msg.as_deref(),
@@ -795,6 +796,7 @@ mod host_tests {
 
     #[test]
     fn helper_signal_and_label_logic_cover_paths() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         with_runtime(|| {
             let breaks_signal = create_rw_signal(Vec::<(String, String)>::new());
             add_break_row_signal(breaks_signal);
@@ -917,6 +919,7 @@ mod host_tests {
 
     #[test]
     fn helper_apply_action_result_updates_message_and_error_signals() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         with_runtime(|| {
             let message = create_rw_signal(None::<String>);
             let error = create_rw_signal(None::<ApiError>);
@@ -998,6 +1001,7 @@ mod host_tests {
 
     #[test]
     fn attendance_tools_section_renders() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_to_string(move || {
             let api = ApiClient::new();
             let repo = AdminRepository::new_with_client(std::rc::Rc::new(api));
@@ -1010,6 +1014,7 @@ mod host_tests {
 
     #[test]
     fn attendance_tools_section_hidden_when_not_system_admin() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_to_string(move || {
             let api = ApiClient::new();
             let repo = AdminRepository::new_with_client(std::rc::Rc::new(api));

@@ -47,6 +47,11 @@ api.errors.network_unavailable
 UI 構造や挙動を検証する test は、翻訳済み文言の完全一致へ過度に依存しない。
 文言自体を固定したい test では、locale を明示して `t!()` の解決結果を使う。
 
+locale は process 全体で共有されるため、次の test は関数の先頭で `set_test_locale()` を呼び、戻り値を最後まで保持する。
+
+- `t!()` の結果や翻訳済み文言を検証する test
+- `Layout`、`LocaleProvider`、`render_with_router_to_string` など、描画中に locale を設定するものを使う test
+
 文言追加や移行を行った場合は、少なくとも次を確認する。
 
 ```bash

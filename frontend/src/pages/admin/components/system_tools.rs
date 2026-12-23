@@ -140,6 +140,7 @@ mod host_tests {
 
     #[test]
     fn admin_mfa_reset_section_renders_when_allowed() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_to_string(move || {
             let api = ApiClient::new();
             let repo = AdminRepository::new_with_client(std::rc::Rc::new(api));
@@ -162,6 +163,7 @@ mod host_tests {
 
     #[test]
     fn admin_mfa_reset_section_hidden_when_not_allowed() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_to_string(move || {
             let api = ApiClient::new();
             let repo = AdminRepository::new_with_client(std::rc::Rc::new(api));
@@ -174,6 +176,7 @@ mod host_tests {
 
     #[test]
     fn reset_button_label_reflects_pending_state() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         assert_eq!(
             reset_button_label(true),
             rust_i18n::t!("admin_components.system_tools.actions.resetting")
@@ -200,6 +203,7 @@ mod host_tests {
 
     #[test]
     fn mfa_reset_feedback_maps_success_and_error() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let (ok_msg, ok_err) = mfa_reset_feedback(Ok(()));
         assert_eq!(
             ok_msg.as_deref(),

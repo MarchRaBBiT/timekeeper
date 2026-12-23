@@ -22,6 +22,7 @@ mod host_tests {
 
     #[test]
     fn dashboard_frame_wraps_children() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_with_router_to_string("http://localhost/", move || {
             view! { <DashboardFrame><div>{"child"}</div></DashboardFrame> }
         });

@@ -343,6 +343,7 @@ mod host_tests {
 
     #[test]
     fn weekday_label_maps_values() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         assert_eq!(weekday_label(0), rust_i18n::t!("common.time.weekdays.sun"));
         assert_eq!(weekday_label(6), rust_i18n::t!("common.time.weekdays.sat"));
         assert_eq!(weekday_label(9), "-");

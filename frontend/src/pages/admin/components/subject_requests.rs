@@ -559,12 +559,14 @@ mod host_tests {
 
     #[test]
     fn subject_requests_renders_empty() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_with_items(Vec::new());
         assert!(html.contains(rust_i18n::t!("admin_components.subject_requests.title").as_ref()));
     }
 
     #[test]
     fn subject_requests_renders_row() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         let html = render_with_items(vec![DataSubjectRequestResponse {
             id: "sr-1".into(),
             user_id: "u1".into(),
@@ -600,6 +602,7 @@ mod host_tests {
 
     #[test]
     fn helper_type_and_datetime_formatting() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         assert_eq!(
             type_label(&DataSubjectRequestType::Access),
             rust_i18n::t!("admin_components.subject_requests.types.access")
@@ -911,6 +914,7 @@ mod host_tests {
 
     #[test]
     fn helper_filter_reload_render_and_modal_helpers_cover_paths() {
+        let _locale = crate::test_support::helpers::set_test_locale("en");
         with_runtime(|| {
             let filter = SubjectRequestFilterState::new();
             let reload = create_rw_signal(0u32);
