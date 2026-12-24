@@ -570,7 +570,7 @@ pub mod holidays {
 pub mod auth {
     use serde::{Deserialize, Serialize};
     use utoipa::ToSchema;
-    use validator::{Validate, ValidationError};
+    use validator::Validate;
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Validate, ToSchema)]
     pub struct RequestPasswordResetRequest {
@@ -582,34 +582,14 @@ pub mod auth {
     pub struct ResetPasswordRequest {
         #[validate(length(min = 32, message = "Invalid reset token"))]
         pub token: String,
-        #[validate(custom(function = "validate_password_strength"))]
+        // Why not check strength here: the policy is server configuration, and a fixed rule in the
+        // shared contract would reject passwords that the configured policy allows.
+        #[validate(length(min = 1, message = "Password is required"))]
         pub new_password: String,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
     pub struct MessageResponse {
         pub message: String,
-    }
-
-    fn validate_password_strength(password: &str) -> Result<(), ValidationError> {
-        if password.len() < 8 {
-            return Err(ValidationError::new("password_too_short"));
-        }
-
-        let has_uppercase = password.chars().any(char::is_uppercase);
-        let has_lowercase = password.chars().any(char::is_lowercase);
-        let has_digit = password.chars().any(|c| c.is_ascii_digit());
-
-        if !has_uppercase {
-            return Err(ValidationError::new("password_missing_uppercase"));
-        }
-        if !has_lowercase {
-            return Err(ValidationError::new("password_missing_lowercase"));
-        }
-        if !has_digit {
-            return Err(ValidationError::new("password_missing_digit"));
-        }
-
-        Ok(())
     }
 }

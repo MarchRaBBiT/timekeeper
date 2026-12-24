@@ -60,10 +60,9 @@ fn reset_password_request_rejects_short_token() {
 }
 
 #[test]
-fn reset_password_request_rejects_weak_password_shape() {
-    let request = reset_password_request("lowercaseonly");
-
-    assert!(request.validate().is_err());
+fn reset_password_request_requires_password_and_leaves_strength_to_server_policy() {
+    assert!(reset_password_request("").validate().is_err());
+    assert!(reset_password_request("lowercaseonly").validate().is_ok());
 }
 
 #[test]

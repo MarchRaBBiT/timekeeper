@@ -295,6 +295,52 @@ async fn test_system_admin_can_create_user() {
 }
 
 #[tokio::test]
+async fn create_user_follows_configured_password_policy() {
+    let _guard = integration_guard().await;
+    let pool = test_pool().await;
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("run migrations");
+    let sysadmin = seed_user(&pool, UserRole::Manager, true).await;
+    let token = create_test_token(sysadmin.id, sysadmin.role.clone());
+
+    let strict = test_config();
+    let mut passphrase_policy = test_config();
+    passphrase_policy.password_require_uppercase = false;
+    passphrase_policy.password_require_numbers = false;
+    passphrase_policy.password_require_symbols = false;
+
+    for (username, config, expected) in [
+        ("strict_policy", strict, StatusCode::BAD_REQUEST),
+        ("passphrase_policy", passphrase_policy, StatusCode::OK),
+    ] {
+        let payload = CreateUser {
+            username: username.to_string(),
+            password: "correcthorsebatterystaple".to_string(),
+            full_name: "Policy User".to_string(),
+            email: format!("{username}@example.com"),
+            role: UserRole::Employee,
+            is_system_admin: false,
+            department_id: None,
+        };
+        let app = Router::new()
+            .route("/api/admin/users", axum::routing::post(users::create_user))
+            .layer(Extension(sysadmin.clone()))
+            .with_state(AppState::new(pool.clone(), None, None, None, config));
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/admin/users")
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Content-Type", "application/json")
+            .body(Body::from(json!(payload).to_string()))
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected, "{username}");
+    }
+}
+
+#[tokio::test]
 async fn test_regular_admin_cannot_create_user() {
     let _guard = integration_guard().await;
     let pool = test_pool().await;
