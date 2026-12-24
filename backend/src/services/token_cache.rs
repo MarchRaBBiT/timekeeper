@@ -49,7 +49,16 @@ impl TokenCacheServiceTrait for TokenCacheService {
             .atomic()
             .set_ex(&key, user_id.to_string(), ttl_seconds)
             .sadd(&user_key, jti)
-            .expire(&user_key, ttl_seconds as i64)
+            // Why not read the TTL first and set the maximum: a concurrent login between the two
+            // commands could still shorten it. GT alone never sets a TTL on a new key, hence NX.
+            .cmd("EXPIRE")
+            .arg(&user_key)
+            .arg(ttl_seconds)
+            .arg("NX")
+            .cmd("EXPIRE")
+            .arg(&user_key)
+            .arg(ttl_seconds)
+            .arg("GT")
             .query_async::<_, ()>(&mut *conn)
             .await?;
 
