@@ -428,13 +428,10 @@ impl ListUserAttendanceRepository for AttendanceWorkflowRepository {
     ) -> Result<Vec<EffectiveAttendanceCorrection>, ListUserAttendanceError> {
         find_effective_corrections_by_attendance_ids(&self.pool, attendance_ids)
             .await
-            .map(|corrections| {
-                corrections
-                    .into_iter()
-                    .map(effective_correction_to_app)
-                    .collect()
-            })
-            .map_err(list_user_attendance_repository_error)
+            .map_err(list_user_attendance_repository_error)?
+            .into_iter()
+            .map(effective_correction_to_app)
+            .collect()
     }
 
     async fn list_user_attendance_with_optional_range(
@@ -1107,10 +1104,16 @@ fn active_break_to_summary(row: ActiveBreakRow) -> ActiveBreakSummary {
     }
 }
 
-fn effective_correction_to_app(row: EffectiveCorrectionRow) -> EffectiveAttendanceCorrection {
+fn effective_correction_to_app(
+    row: EffectiveCorrectionRow,
+) -> Result<EffectiveAttendanceCorrection, ListUserAttendanceError> {
     let corrected_breaks =
         serde_json::from_value::<Vec<CorrectionBreakItemRow>>(row.break_records_corrected_json)
-            .unwrap_or_default()
+            .map_err(|error| {
+                ListUserAttendanceError::Repository(format!(
+                    "invalid correction break_records_corrected_json: {error}"
+                ))
+            })?
             .into_iter()
             .map(|break_item| {
                 let duration_minutes = break_item.break_end_time.map(|break_end_time| {
@@ -1129,12 +1132,12 @@ fn effective_correction_to_app(row: EffectiveCorrectionRow) -> EffectiveAttendan
             })
             .collect();
 
-    EffectiveAttendanceCorrection {
+    Ok(EffectiveAttendanceCorrection {
         attendance_id: row.attendance_id,
         clock_in_time_corrected: row.clock_in_time_corrected,
         clock_out_time_corrected: row.clock_out_time_corrected,
         corrected_breaks,
-    }
+    })
 }
 
 fn admin_export_row_to_app(row: AdminAttendanceExportRowData) -> AdminAttendanceExportRow {
