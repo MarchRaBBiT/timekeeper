@@ -253,13 +253,25 @@ fn validate_create_leave_request(payload: &CreateLeaveRequest) -> Result<(), App
 }
 
 fn validate_create_overtime_request(payload: &CreateOvertimeRequest) -> Result<(), AppError> {
-    if !(0.5..=24.0).contains(&payload.planned_hours) {
+    validate_planned_hours(payload.planned_hours)?;
+    validate_optional_reason(&payload.reason)?;
+    Ok(())
+}
+
+fn validate_planned_hours(planned_hours: f64) -> Result<(), AppError> {
+    if !(0.5..=24.0).contains(&planned_hours) {
         return Err(AppError::BadRequest(
             "planned_hours must be between 0.5 and 24".into(),
         ));
     }
-    validate_optional_reason(&payload.reason)?;
     Ok(())
+}
+
+fn validate_updated_reason(reason: &Option<String>) -> Result<(), AppError> {
+    if reason.as_ref().is_some_and(|value| value.trim().is_empty()) {
+        return Err(AppError::BadRequest("reason must not be blank".into()));
+    }
+    validate_optional_reason(reason)
 }
 
 fn validate_optional_reason(reason: &Option<String>) -> Result<(), AppError> {
@@ -366,6 +378,7 @@ pub async fn update_request(
         }
         let upd: UpdateLeavePayload = serde_json::from_value(payload.clone())
             .map_err(|_| AppError::BadRequest("Invalid payload".into()))?;
+        validate_updated_reason(&upd.reason)?;
         let mut updated = req;
         let new_type = upd.leave_type.unwrap_or_else(|| updated.leave_type.clone());
         let new_start = upd.start_date.unwrap_or(updated.start_date);
@@ -431,11 +444,10 @@ pub async fn update_request(
         }
         let upd: UpdateOvertimePayload = serde_json::from_value(payload.clone())
             .map_err(|_| AppError::BadRequest("Invalid payload".into()))?;
+        validate_updated_reason(&upd.reason)?;
         let new_date = upd.date.unwrap_or(req.date);
         let new_hours = upd.planned_hours.unwrap_or(req.planned_hours);
-        if new_hours <= 0.0 {
-            return Err(AppError::BadRequest("planned_hours must be > 0".into()));
-        }
+        validate_planned_hours(new_hours)?;
         let new_reason = upd.reason.or(req.reason.clone());
         let now = Utc::now();
         let mut updated = req;
