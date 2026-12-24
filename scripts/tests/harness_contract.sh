@@ -130,4 +130,38 @@ if failures:
     raise SystemExit(1)
 PY
 
+# Without this check a rule could be added to the policy, or a proof dropped, and every stage would
+# still pass while the document claims the rule is verified.
+retention_policy="$repo_root/docs/design-docs/data-retention.md"
+retention_proofs="$repo_root/crates/domain/src/retention/proofs.rs"
+for path in "$retention_policy" "$retention_proofs"; do
+  [[ -f "$path" ]] || fail "missing ${path#"$repo_root/"}"
+done
+
+python3 - "$retention_policy" "$retention_proofs" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+policy, proofs = (Path(value).read_text(encoding="utf-8") for value in sys.argv[1:])
+rows = re.findall(r"^\| *(RET-\d+) *\|.*\| *`?([^`|]*?)`? *\|$", policy, re.MULTILINE)
+proved = re.findall(
+    r"^/// (RET-\d+)\n#\[kani::proof\]\n(?:#\[[^\n]*\]\n)*fn (\w+)\(", proofs, re.MULTILINE
+)
+failures = [f"{rule} ({name or 'no proof'}) has no matching proof" for rule, name in rows if (rule, name) not in proved]
+failures += [f"{rule} ({name}) is not in the policy" for rule, name in proved if (rule, name) not in rows]
+if len({rule for rule, _ in rows}) != len(rows):
+    failures.append("a rule ID is used more than once")
+if len(proved) != proofs.count("#[kani::proof]"):
+    failures.append("a proof has no RET-* rule ID")
+if not rows:
+    failures.append("the policy lists no RET-* rules")
+
+if failures:
+    print("harness contract failed: retention rules and proofs differ", file=sys.stderr)
+    for failure in failures:
+        print(f"  - {failure}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+
 printf 'harness contract: pass\n'

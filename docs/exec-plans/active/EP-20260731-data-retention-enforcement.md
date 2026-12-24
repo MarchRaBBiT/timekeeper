@@ -64,3 +64,4 @@
 ## Progress Notes
 
 - 2026-07-31: 現行 approve が `subject_requests` の status 更新だけであること、既存 hard delete が新しい勤怠 FK と請求証跡保持を満たさないことを確認し、本 EP を登録した。
+- 2026-12-25: 分類 1〜5 の判定規則（`RET-01`〜`RET-08`）を `crates/domain/src/retention.rs` に純粋関数として追加し、Kani で証明した。DB・worker・API からはまだ呼び出していない。賃金支払期日を保持する設定の追加が、手順 2 の前提として必要になる。

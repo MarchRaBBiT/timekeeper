@@ -37,6 +37,7 @@
 > **実値のマスタ化（共通規約 8）**: 上記の「5 年（当分の間 3 年）」は法令由来の既定値だが、
 > ハードコードせず **保存期間設定マスタ（新規テーブルまたは config）** に既定値として持たせ、
 > 運用側（就業規則・社内規程）が上書き設定できることを本 doc の方針とする。
+> ただし、法定の最低年数より短い設定は判定に使わない（RET-06）。
 > 既存の `AUDIT_LOG_RETENTION_DAYS` / `CONSENT_LOG_RETENTION_DAYS`（config、既定 1825 日 = 5 年、
 > `*_FOREVER` / `days=0` で無効化）が config 主導 retention の既存前例であり、これに倣う。
 
@@ -61,13 +62,56 @@
 - **起算点の実装方針**: 労基則 56 条の「完結の日」を厳密に個別追跡するのは実装負荷が高いため、
   第一実装では「対象月の締め確定日（`work_schedule_monthly_closures` の `closed`）、当該レコードの
   最終更新日、対象月の賃金支払期日のうち最も遅い日」を起算点とする。より精密な起算点が必要になった場合の
-  拡張点として残す。
+  拡張点として残す。判定規則は「検証対象の規則」に定める。
 - **賃金支払期日の扱い**: 現行スキーマは賃金支払期日を保持していない。実装 EP で支払期日（または締め月からの
-  算出規則）を設定として追加する。支払期日を確定できない間は起算点も確定できないため、物理削除しない。
+  算出規則）を設定として追加する。支払期日を確定できない間は起算点も確定できないため、物理削除しない（RET-04）。
 - **アーカイブと保存の関係**: `archived_*` テーブル（migration 019 / 036）は「退職者のデータ退避先」であり、
   それ自体が保存期間の終端ではない。アーカイブ済みでも法定保存期間内は保持対象。
 - **PII 暗号化列（migration 031–034）**: 分類 9 の PII は KMS 封筒暗号（`*_enc`）+ 検索用ハッシュ（`email_hash`）
   として保存済み。匿名化はこれらの列を対象に行う（決定 3 参照）。
+
+## 検証対象の規則
+
+保存期間の判定規則を以下に定める。実装は `crates/domain/src/retention.rs`、証明は
+`crates/domain/src/retention/proofs.rs` に置き、`bash scripts/harness.sh domain-proofs` で検証する。
+規則と証明の対応が欠けると `harness-contract` が失敗する。
+
+用語:
+
+- **確定日**: 分類 1〜3 は締め確定日・最終更新日・賃金支払期日。分類 4 は申請対象日・承認/却下日・賃金支払期日。
+  分類 5 は付与基準日・賃金支払期日
+- **適用年数**: 設定マスタの年数と法定の最低年数の大きい方
+- **削除可能日**: 起算日の翌日から数えて、適用年数後の応当日。応当日が無い場合は翌月 1 日
+
+| ID | 規則 | 証明 |
+|----|------|------|
+| RET-01 | 分類 1〜3 の起算日は、確定日のうち最も遅い日である | `attendance_starts_on_the_latest_date` |
+| RET-02 | 分類 4 の起算日は、確定日のうち最も遅い日である | `work_request_starts_on_the_latest_date` |
+| RET-03 | 分類 5 の起算日は、付与基準日の 1 年後と賃金支払期日の遅い方である | `leave_ledger_starts_after_one_year_or_on_the_wage_due_date` |
+| RET-04 | 確定日が一つでも未確定なら、削除できない | `an_undetermined_date_prevents_deletion` |
+| RET-05 | 削除可能日の前日までは期間内であり、削除可能日以降は満了している | `a_record_is_deletable_only_after_the_period_ends` |
+| RET-06 | 設定年数が法定の最低年数より短くても、法定の最低年数が経過するまで削除できない | `configuration_cannot_shorten_the_statutory_period` |
+| RET-07 | legal hold、無期限保存、未消滅の付与のいずれかがあれば、削除できない | `holds_and_live_grants_prevent_deletion` |
+| RET-08 | RET-04・RET-07 に該当せず適用年数が満了した記録は、削除できる | `an_expired_record_without_blockers_is_deletable` |
+
+RET-05 の数え方は民法 140 条（初日不算入）・143 条（応当日の前日に満了、応当日が無ければ月末に満了）による。
+起算日を期間に含める数え方より 1 日長く、保存期間が不足しない側になる。
+
+証明の範囲は、日付が 2000〜2100 年、年数が 0〜100 年である。範囲内の全入力を確認する。
+
+### 証明の対象外
+
+証明は判定規則だけを対象とし、次は保証しない。
+
+| 対象外 | 確認方法 |
+|--------|----------|
+| 法令の解釈と年数の妥当性 | 法務確認 |
+| DB の値から確定日・legal hold・未消滅の付与を正しく求めること | 実装 EP の統合テスト |
+| 判定を通らない物理削除、FK による連鎖削除が無いこと | 実装 EP の統合テスト |
+| 分類 6〜9 の保存期間 | 分類 6・7 は既存の cutoff 削除のテスト、分類 8・9 は実装 EP の統合テスト |
+| 削除要求の承認時の匿名化・アクセス停止（決定 2・決定 3） | 実装 EP の統合テスト |
+
+削除要求の承認は判定の入力に含めない。承認によって保存期間中の記録が削除可能になることはない。
 
 ## 決定 2: subject request（削除要求）承認時の例外規定
 
@@ -155,9 +199,8 @@
 - [attendance-domain-gap-tasks.md](../exec-plans/attendance-domain-gap-tasks.md) T-19
 - [backend-api-catalog.md](./backend-api-catalog.md)（subject-requests / consents / archived-users 節）
 - 法令: [労働基準法](https://laws.e-gov.go.jp/law/322AC0000000049)（109 条・143 条）/
-  [労働基準法施行規則](https://laws.e-gov.go.jp/law/322M40000100023)（24 条の 7・56 条・71 条）
+  [労働基準法施行規則](https://laws.e-gov.go.jp/law/322M40000100023)（24 条の 7・56 条・71 条）/
+  [民法](https://laws.e-gov.go.jp/law/129AC0000000089)（140 条・143 条）
 - 実装: `backend/src/handlers/admin/subject_requests.rs` / `backend/src/repositories/subject_request.rs`
 - 実装: `backend/src/utils/kms.rs` / `backend/src/utils/encryption.rs` / `backend/src/services/consent_log.rs`
 - migration: `019_create_archived_tables.sql` / `022_create_subject_requests.sql` / `031`–`034`（PII 暗号化列）
-</content>
-</invoke>
