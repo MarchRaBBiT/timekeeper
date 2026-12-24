@@ -526,6 +526,72 @@ async fn test_export_my_attendance_returns_csv_payload() {
 }
 
 #[tokio::test]
+async fn attendance_reads_fail_when_corrected_breaks_are_unreadable() {
+    let _guard = integration_guard().await;
+    let pool = test_pool().await;
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("run migrations");
+
+    let employee = seed_scheduled_employee(&pool).await;
+    let date = chrono::NaiveDate::from_ymd_opt(2026, 2, 4).expect("date");
+    let clock_in = date.and_hms_opt(9, 0, 0).expect("clock in");
+    let clock_out = date.and_hms_opt(18, 0, 0).expect("clock out");
+    let attendance =
+        seed_attendance(&pool, employee.id, date, Some(clock_in), Some(clock_out)).await;
+    let request_id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO attendance_correction_requests
+         (id, user_id, attendance_id, date, status, reason, original_snapshot_json,
+          proposed_values_json, approved_by, approved_at, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'approved', 'broken correction', '{}'::jsonb, '{}'::jsonb,
+          $2, NOW(), NOW(), NOW())",
+    )
+    .bind(&request_id)
+    .bind(employee.id.to_string())
+    .bind(attendance.id.to_string())
+    .bind(date)
+    .execute(&pool)
+    .await
+    .expect("insert correction request");
+    sqlx::query(
+        "INSERT INTO attendance_correction_effective_values
+         (attendance_id, source_request_id, clock_in_time_corrected, clock_out_time_corrected,
+          break_records_corrected_json, applied_by, applied_at, updated_at)
+         VALUES ($1, $2, $3, $4, '{\"unexpected\":\"shape\"}'::jsonb, $5, NOW(), NOW())",
+    )
+    .bind(attendance.id.to_string())
+    .bind(&request_id)
+    .bind(clock_in)
+    .bind(clock_out)
+    .bind(employee.id.to_string())
+    .execute(&pool)
+    .await
+    .expect("insert effective correction");
+
+    let token = create_test_token(employee.id, employee.role.clone());
+    let app = test_router_with_state(pool, employee);
+    for uri in [
+        "/api/attendance/me?from=2026-02-01&to=2026-02-28",
+        "/api/attendance/me/summary?year=2026&month=2",
+        "/api/attendance/export?from=2026-02-01&to=2026-02-28",
+    ] {
+        let request = Request::builder()
+            .uri(uri)
+            .header("Authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn approved_leave_surfaces_in_attendance_reads_and_cancel_reverts() {
     let _guard = integration_guard().await;
     let pool = test_pool().await;

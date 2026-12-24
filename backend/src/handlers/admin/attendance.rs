@@ -111,13 +111,17 @@ pub async fn upsert_attendance(
                 )
             })
             .map_err(|_| AppError::BadRequest("Invalid break_start_time".into()))?;
-            let break_end_time = break_item.break_end_time.as_ref().and_then(|value| {
-                chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
-                    .ok()
-                    .or_else(|| {
-                        chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S").ok()
-                    })
-            });
+            let break_end_time = break_item
+                .break_end_time
+                .as_ref()
+                .map(|value| {
+                    chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
+                        .or_else(|_| {
+                            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
+                        })
+                        .map_err(|_| AppError::BadRequest("Invalid break_end_time".into()))
+                })
+                .transpose()?;
             Ok(AppUpsertBreakInput {
                 break_start_time,
                 break_end_time,

@@ -177,7 +177,7 @@ async fn test_change_password_with_weak_password_fails() {
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let json = response_json(response).await;
-    assert_eq!(json["code"], "VALIDATION_ERROR");
+    assert_eq!(json["code"], "PASSWORD_CHANGE_MIN_LENGTH");
 }
 
 #[tokio::test]

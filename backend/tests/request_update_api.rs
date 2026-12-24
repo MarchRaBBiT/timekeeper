@@ -237,6 +237,88 @@ async fn update_overtime_request_validates_payload_and_updates() {
     assert_eq!(update_response.status(), StatusCode::OK);
 }
 
+async fn put_request(app: &Router, token: &str, id: String, body: serde_json::Value) -> StatusCode {
+    let request = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/requests/{id}"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("build update request");
+    app.clone()
+        .oneshot(request)
+        .await
+        .expect("call update")
+        .status()
+}
+
+#[tokio::test]
+async fn update_request_rejects_blank_or_too_long_reason() {
+    let _guard = integration_guard().await;
+    let pool = test_pool().await;
+    migrate(&pool).await;
+
+    let employee = seed_user(&pool, UserRole::Employee, false).await;
+    let date = NaiveDate::from_ymd_opt(2026, 5, 11).expect("valid date");
+    let leave = seed_leave_request(
+        &pool,
+        employee.id,
+        timekeeper_backend::models::leave_request::LeaveType::Sick,
+        date,
+        date,
+    )
+    .await;
+    let overtime = seed_overtime_request(&pool, employee.id, date, 2.0).await;
+    let token = create_test_token(employee.id, employee.role.clone());
+    let app = requests_router(pool, employee);
+
+    for id in [leave.id.to_string(), overtime.id.to_string()] {
+        for reason in ["".to_string(), "   ".to_string(), "あ".repeat(501)] {
+            let status = put_request(&app, &token, id.clone(), json!({ "reason": reason })).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "reason: {reason:?}");
+        }
+        let status = put_request(
+            &app,
+            &token,
+            id.clone(),
+            json!({ "reason": "あ".repeat(500) }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let status = put_request(&app, &token, id, json!({ "reason": null })).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn update_overtime_request_accepts_only_half_hour_to_full_day() {
+    let _guard = integration_guard().await;
+    let pool = test_pool().await;
+    migrate(&pool).await;
+
+    let employee = seed_user(&pool, UserRole::Employee, false).await;
+    let date = NaiveDate::from_ymd_opt(2026, 5, 11).expect("valid date");
+    let overtime = seed_overtime_request(&pool, employee.id, date, 2.0).await;
+    let token = create_test_token(employee.id, employee.role.clone());
+    let app = requests_router(pool, employee);
+
+    for (hours, expected) in [
+        (0.49, StatusCode::BAD_REQUEST),
+        (0.5, StatusCode::OK),
+        (24.0, StatusCode::OK),
+        (24.01, StatusCode::BAD_REQUEST),
+    ] {
+        let status = put_request(
+            &app,
+            &token,
+            overtime.id.to_string(),
+            json!({ "planned_hours": hours }),
+        )
+        .await;
+        assert_eq!(status, expected, "planned_hours: {hours}");
+    }
+}
+
 #[tokio::test]
 async fn cancel_request_handles_invalid_and_not_cancellable_states() {
     let _guard = integration_guard().await;

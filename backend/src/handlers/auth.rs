@@ -1,6 +1,6 @@
 use axum::{
     extract::{Extension, State},
-    http::{header, header::USER_AGENT, HeaderMap},
+    http::{header, header::USER_AGENT, HeaderMap, HeaderValue},
     Json,
 };
 use bb8_redis::redis;
@@ -244,7 +244,7 @@ pub async fn login(
     };
 
     let mut headers = HeaderMap::new();
-    set_auth_cookies(&mut headers, &session, &state.config);
+    set_auth_cookies(&mut headers, &session, &state.config)?;
     Ok((headers, Json(LoginResponse { user: session.user })))
 }
 
@@ -392,7 +392,7 @@ pub async fn refresh(
     }
 
     let mut headers = HeaderMap::new();
-    set_auth_cookies(&mut headers, &session, &state.config);
+    set_auth_cookies(&mut headers, &session, &state.config)?;
     Ok((headers, Json(LoginResponse { user: session.user })))
 }
 
@@ -437,7 +437,7 @@ pub async fn logout(
             );
         }
         let mut response_headers = HeaderMap::new();
-        clear_auth_cookies(&mut response_headers, &state.config);
+        clear_auth_cookies(&mut response_headers, &state.config)?;
         return Ok((
             response_headers,
             Json(json!({"message":"Logged out from all devices"})),
@@ -486,7 +486,7 @@ pub async fn logout(
         );
     }
     let mut response_headers = HeaderMap::new();
-    clear_auth_cookies(&mut response_headers, &state.config);
+    clear_auth_cookies(&mut response_headers, &state.config)?;
     Ok((response_headers, Json(json!({"message":"Logged out"}))))
 }
 
@@ -1270,7 +1270,11 @@ impl AuthSession {
     }
 }
 
-fn set_auth_cookies(headers: &mut HeaderMap, session: &AuthSession, config: &Config) {
+fn set_auth_cookies(
+    headers: &mut HeaderMap,
+    session: &AuthSession,
+    config: &Config,
+) -> HandlerResult<()> {
     let options = CookieOptions {
         secure: config.cookie_secure,
         same_site: config.cookie_same_site,
@@ -1292,19 +1296,27 @@ fn set_auth_cookies(headers: &mut HeaderMap, session: &AuthSession, config: &Con
         REFRESH_COOKIE_PATH,
         options,
     );
-    headers.append(header::SET_COOKIE, access_cookie.parse().unwrap());
-    headers.append(header::SET_COOKIE, refresh_cookie.parse().unwrap());
+    append_cookies(headers, &access_cookie, &refresh_cookie)
 }
 
-fn clear_auth_cookies(headers: &mut HeaderMap, config: &Config) {
+fn clear_auth_cookies(headers: &mut HeaderMap, config: &Config) -> HandlerResult<()> {
     let options = CookieOptions {
         secure: config.cookie_secure,
         same_site: config.cookie_same_site,
     };
     let access_cookie = build_clear_cookie(ACCESS_COOKIE_NAME, ACCESS_COOKIE_PATH, options);
     let refresh_cookie = build_clear_cookie(REFRESH_COOKIE_NAME, REFRESH_COOKIE_PATH, options);
-    headers.append(header::SET_COOKIE, access_cookie.parse().unwrap());
-    headers.append(header::SET_COOKIE, refresh_cookie.parse().unwrap());
+    append_cookies(headers, &access_cookie, &refresh_cookie)
+}
+
+fn append_cookies(headers: &mut HeaderMap, access: &str, refresh: &str) -> HandlerResult<()> {
+    let parse = |cookie: &str| {
+        HeaderValue::from_str(cookie).map_err(|_| internal_error("Failed to build auth cookie"))
+    };
+    let (access, refresh) = (parse(access)?, parse(refresh)?);
+    headers.append(header::SET_COOKIE, access);
+    headers.append(header::SET_COOKIE, refresh);
+    Ok(())
 }
 
 fn cookie_header_value(headers: &HeaderMap) -> Option<&str> {
@@ -2051,9 +2063,17 @@ mod tests {
         let session = create_auth_session(&user, &config)
             .await
             .expect("create session");
-        set_auth_cookies(&mut headers, &session, &config);
+        set_auth_cookies(&mut headers, &session, &config).expect("set auth cookies");
         assert_eq!(headers.get_all(header::SET_COOKIE).iter().count(), 2);
-        clear_auth_cookies(&mut headers, &config);
+        clear_auth_cookies(&mut headers, &config).expect("clear auth cookies");
         assert_eq!(headers.get_all(header::SET_COOKIE).iter().count(), 4);
+    }
+
+    #[test]
+    fn unrepresentable_cookie_returns_error_without_partial_headers() {
+        let mut headers = HeaderMap::new();
+        let result = append_cookies(&mut headers, "access=ok", "refresh=bad\nvalue");
+        assert!(matches!(result, Err(AppError::InternalServerError(_))));
+        assert!(headers.is_empty());
     }
 }
