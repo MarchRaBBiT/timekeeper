@@ -138,15 +138,13 @@ testcontainers の代わりに **live な** `DATABASE_URL` / `REDIS_URL` / `JWT_
 cargo clippy -p timekeeper-backend --all-targets -- -D warnings
 ```
 
-実行前に `cargo clean -p utoipa-swagger-ui` を挟み、repo 移動後の stale build artifact で workspace lint が壊れないようにします。
+repo を移動した後に `utoipa-swagger-ui` の path エラーで失敗する場合は、`cargo clean -p utoipa-swagger-ui` を 1 回実行してください。毎回実行すると backend と全 test binary が再ビルドになるため、stage には含めません。
 
 ### `clippy-frontend`
 
 ```bash
 cargo clippy -p timekeeper-frontend --all-targets -- -D warnings
 ```
-
-こちらも同じく `utoipa-swagger-ui` の stale artifact を先に掃除します。
 
 ### `api-smoke`
 
