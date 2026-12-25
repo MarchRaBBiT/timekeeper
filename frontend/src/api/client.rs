@@ -4,7 +4,6 @@ use crate::utils::storage as storage_utils;
 use chrono::NaiveDate;
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
 use reqwest::{Client, StatusCode};
-use serde_json::json;
 use std::cell::RefCell;
 use uuid::Uuid;
 
@@ -375,12 +374,13 @@ impl ApiClient {
 
     pub async fn admin_reset_mfa(&self, user_id: &str) -> Result<(), ApiError> {
         let base_url = self.resolved_base_url().await;
+        let encoded_user_id = encode_path_segment(user_id);
         let resp = self
             .send_with_refresh(|| {
-                Ok(self
-                    .client
-                    .post(format!("{}/admin/mfa/reset", base_url))
-                    .json(&json!({ "user_id": user_id })))
+                Ok(self.client.post(format!(
+                    "{}/admin/users/{}/reset-mfa",
+                    base_url, encoded_user_id
+                )))
             })
             .await?;
         let status = resp.status();

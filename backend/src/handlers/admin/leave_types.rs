@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Extension, Path},
+    extract::{Extension, Path, State},
     http::StatusCode,
     Json,
 };
@@ -22,7 +22,7 @@ struct LeaveTypeRow {
 }
 
 pub async fn list_leave_types(
-    Extension(state): Extension<AppState>,
+    State(state): State<AppState>,
     Extension(actor): Extension<User>,
 ) -> Result<Json<Vec<LeaveTypeResponse>>, AppError> {
     ensure_system_admin(&actor)?;
@@ -40,7 +40,7 @@ pub async fn list_leave_types(
 }
 
 pub async fn create_leave_type(
-    Extension(state): Extension<AppState>,
+    State(state): State<AppState>,
     Extension(actor): Extension<User>,
     Json(payload): Json<CreateLeaveTypeRequest>,
 ) -> Result<(StatusCode, Json<LeaveTypeResponse>), AppError> {
@@ -66,7 +66,7 @@ pub async fn create_leave_type(
 }
 
 pub async fn update_leave_type(
-    Extension(state): Extension<AppState>,
+    State(state): State<AppState>,
     Extension(actor): Extension<User>,
     Path(code): Path<String>,
     Json(payload): Json<UpdateLeaveTypeRequest>,
@@ -94,7 +94,7 @@ pub async fn update_leave_type(
 }
 
 pub async fn delete_leave_type(
-    Extension(state): Extension<AppState>,
+    State(state): State<AppState>,
     Extension(actor): Extension<User>,
     Path(code): Path<String>,
 ) -> Result<StatusCode, AppError> {

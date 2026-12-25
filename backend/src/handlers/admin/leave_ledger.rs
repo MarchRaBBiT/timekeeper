@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use axum::{
-    extract::{Path, Query},
+    extract::{Path, Query, State},
     Extension, Json,
 };
 use chrono::Utc;
@@ -28,7 +28,7 @@ use crate::{
 };
 
 pub async fn get_user_leave_balance(
-    Extension(state): Extension<AppState>,
+    State(state): State<AppState>,
     Extension(actor): Extension<User>,
     Path(user_id): Path<String>,
     Query(query): Query<LeaveBalanceQuery>,
@@ -56,7 +56,7 @@ pub async fn get_user_leave_balance(
 }
 
 pub async fn run_leave_grants(
-    Extension(state): Extension<AppState>,
+    State(state): State<AppState>,
     Extension(actor): Extension<User>,
     Json(payload): Json<LeaveGrantRunRequest>,
 ) -> Result<Json<LeaveGrantRunResponse>, AppError> {
@@ -158,7 +158,7 @@ pub async fn run_leave_grants(
 }
 
 pub async fn adjust_leave_ledger(
-    Extension(state): Extension<AppState>,
+    State(state): State<AppState>,
     Extension(actor): Extension<User>,
     Json(payload): Json<LeaveLedgerAdjustRequest>,
 ) -> Result<Json<LeaveLedgerAdjustResponse>, AppError> {
@@ -205,7 +205,7 @@ pub async fn adjust_leave_ledger(
 }
 
 pub async fn set_user_hire_date(
-    Extension(state): Extension<AppState>,
+    State(state): State<AppState>,
     Extension(actor): Extension<User>,
     Path(user_id): Path<String>,
     Json(payload): Json<SetHireDateRequest>,

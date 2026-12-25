@@ -37,7 +37,6 @@ fn router(pool: PgPool, user: User) -> Router {
             "/api/leave-balances/me",
             get(leave_ledger::get_my_leave_balance),
         )
-        .layer(Extension(state.clone()))
         .layer(Extension(user))
         .with_state(state)
 }

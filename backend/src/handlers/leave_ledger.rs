@@ -1,4 +1,7 @@
-use axum::{extract::Query, Extension, Json};
+use axum::{
+    extract::{Query, State},
+    Extension, Json,
+};
 use timekeeper_app::leave_ledger::{
     GetLeaveBalance, GetLeaveBalanceCommand, LeaveBalanceView, StoredLeaveLedgerEntry,
 };
@@ -19,7 +22,7 @@ use crate::{error::AppError, models::user::User, state::AppState};
 pub use crate::error::leave_ledger::leave_ledger_error_to_app_error;
 
 pub async fn get_my_leave_balance(
-    Extension(state): Extension<AppState>,
+    State(state): State<AppState>,
     Extension(user): Extension<User>,
     Query(query): Query<LeaveBalanceQuery>,
 ) -> Result<Json<LeaveBalanceResponse>, AppError> {
