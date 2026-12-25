@@ -196,6 +196,41 @@ fn work_is_divided_between_days_at_midnight() {
     kani::cover!(after_midnight.is_some());
 }
 
+/// 日種別の無い指定曜日へ勤務が及ぶときだけ、区分を保留する。
+#[kani::proof]
+#[kani::unwind(4)]
+fn work_reaching_an_unresolved_designated_weekday_is_detected() {
+    // 2026-07-11 は土曜、翌日は日曜。
+    let (start, end) = (any_in(0, DAY - 1), any_in(0, 2 * DAY - 1));
+    kani::assume(start < end);
+    let legal_weekday = any_in(1, 7) as u8;
+    let (end_date, end_minute) = if end < DAY {
+        (date(11), end)
+    } else {
+        (date(12), end - DAY)
+    };
+    let input = ClassificationDayInput {
+        intervals: vec![ActualWorkInterval {
+            start: date(11).and_time(time(start)),
+            end: end_date.and_time(time(end_minute)),
+        }],
+        ..day(
+            date(11),
+            0,
+            0,
+            WorkRuleParameters {
+                legal_holiday_weekday: legal_weekday,
+                ..rules(480, 2400)
+            },
+        )
+    };
+
+    assert_eq!(
+        reaches_unresolved_legal_holiday(&[input]),
+        legal_weekday == 7 && end > DAY
+    );
+}
+
 #[kani::proof]
 fn statutory_frame_is_the_floor_of_the_weekly_share() {
     let weekly = any_in(0, 7 * DAY);

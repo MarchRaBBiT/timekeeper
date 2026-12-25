@@ -111,6 +111,99 @@ fn pending_expirations_zero_out_exactly_the_unrecorded_expired_lots() {
     kani::cover!(drafts.len() == 2);
 }
 
+// --- derivation / allocation ------------------------------------------------------
+
+fn any_event(lot_id: &str) -> LeaveLedgerEvent {
+    LeaveLedgerEvent {
+        lot_id: lot_id.to_string(),
+        kind: match kani::any::<u8>() % 5 {
+            0 => LeaveLedgerKind::Grant,
+            1 => LeaveLedgerKind::Consume,
+            2 => LeaveLedgerKind::Release,
+            3 => LeaveLedgerKind::Expire,
+            _ => LeaveLedgerKind::Adjust,
+        },
+        amount_minutes: i64::from(kani::any::<i16>()),
+        obligation_minutes: i64::from(kani::any::<i16>()),
+        day_equivalent_minutes: 480,
+        granted_at: None,
+        expires_at: None,
+        grant_base_date: None,
+        effective_on: any_date(),
+    }
+}
+
+/// 1 イベントの記帳は残分をその分だけ増減し、時効日は最初にロットを新設したイベントだけが決める。
+///
+/// 任意の状態からの 1 回分を確かめるため、イベントの件数によらず成り立つ。
+#[kani::proof]
+fn recording_an_event_changes_only_what_the_event_states() {
+    let before = LeaveLot {
+        granted_minutes: i64::from(kani::any::<i16>()),
+        ..any_lot("a")
+    };
+    let event = LeaveLedgerEvent {
+        granted_at: kani::any::<bool>().then(any_date),
+        expires_at: kani::any::<bool>().then(any_date),
+        ..any_event("a")
+    };
+    let mut after = before.clone();
+
+    after.record(&event);
+
+    assert_eq!(
+        after.remaining_minutes - before.remaining_minutes,
+        event.amount_minutes
+    );
+    assert_eq!(
+        after.has_expire_event,
+        before.has_expire_event || event.kind == LeaveLedgerKind::Expire
+    );
+    let opens = event.kind == LeaveLedgerKind::Grant
+        || (event.kind == LeaveLedgerKind::Adjust
+            && event.granted_at.is_some()
+            && event.amount_minutes > 0);
+    let granted = if opens { event.amount_minutes } else { 0 };
+    assert_eq!(after.granted_minutes - before.granted_minutes, granted);
+    let expected_expiry = match before.expires_at {
+        None if opens => event.expires_at,
+        fixed => fixed,
+    };
+    assert_eq!(after.expires_at, expected_expiry);
+    kani::cover!(opens && before.expires_at.is_some() && event.expires_at.is_some());
+}
+
+/// 引当は、残高が足りるときに限り申請分ちょうどになり、失効済みのロットからは取らない。
+///
+/// 複数のロットにしない。可変長の引当結果の求解時間が安定しないため、ロットをまたぐ順序は
+/// `arithmetic/proofs.rs` と具体例のテストで確かめる。
+#[kani::proof]
+#[kani::unwind(3)]
+fn allocation_covers_the_request_from_an_unexpired_lot_only() {
+    let as_of = any_date();
+    let lot = any_lot("a");
+    let usable = if lot.expires_at.is_some_and(|expiry| expiry <= as_of) {
+        0
+    } else {
+        lot.remaining_minutes.max(0)
+    };
+    let balance = LeaveBalance {
+        as_of,
+        available_minutes: usable,
+        lots: vec![lot],
+    };
+    let requested = i64::from(kani::any::<i32>());
+
+    match allocate_fifo(&balance, requested) {
+        Ok(allocations) => {
+            assert!(0 < requested && requested <= usable);
+            assert_eq!(allocations.len(), 1);
+            assert_eq!(allocations[0].amount_minutes, requested);
+        }
+        Err(_) => assert!(requested <= 0 || requested > usable),
+    }
+}
+
 // --- grant rule ------------------------------------------------------------------
 
 /// 選ばれるのは勤続月数に達した行のうち最長のもので、無ければどの行も未到達。
@@ -171,22 +264,25 @@ fn grant_base_dates_follow_the_completed_service_periods() {
     kani::cover!(expected == Some(30));
 }
 
-/// 労基法 115 条: 付与日から 2 年間は使え、期間が満了した翌日から使えない。
+/// 付与日から時効の月数が満了するまで使え、満了した翌日から使えない。
+///
+/// 年次有給休暇の 2 年（労基法 115 条）と、設定で決める代休の期限の両方を含む。
 #[kani::proof]
-fn leave_is_usable_for_two_full_years_from_the_grant() {
+fn a_lot_is_usable_until_its_period_is_completed() {
     let (granted_at, as_of) = (any_calendar_date(), any_calendar_date());
+    let expiry_months = any_in(1, 60);
     let lot = LeaveLot {
         granted_at: Some(granted_at),
-        expires_at: grant_expiry_date(granted_at, 24),
+        expires_at: grant_expiry_date(granted_at, expiry_months),
         ..any_lot("a")
     };
 
     assert!(lot.expires_at.is_some());
     assert_eq!(
         lot.is_expired(as_of),
-        period_has_ended(granted_at, 24, as_of)
+        period_has_ended(granted_at, expiry_months, as_of)
     );
-    kani::cover!(lot.expires_at == Some(as_of));
+    kani::cover!(lot.expires_at == Some(as_of) && expiry_months == 24);
 }
 
 // --- annual obligation -------------------------------------------------------------
@@ -233,4 +329,27 @@ fn obligation_window_lasts_one_full_year_from_the_base_date() {
 
     assert_eq!(taken_on < window_end, !period_has_ended(base, 12, taken_on));
     kani::cover!(taken_on == window_end);
+}
+
+/// 取得分に数えるのは、期間内に取得した分と取り消した分のうち、判定日までに発生したものだけ。
+#[kani::proof]
+#[kani::unwind(4)]
+fn only_leave_taken_within_the_window_counts_toward_the_obligation() {
+    let events = [any_event("a"), any_event("a")];
+    let (base, window_end, as_of) = (any_date(), any_date(), any_date());
+    let counted = |event: &LeaveLedgerEvent| {
+        let on = event.effective_on;
+        let taken_or_released =
+            event.kind == LeaveLedgerKind::Consume || event.kind == LeaveLedgerKind::Release;
+        if taken_or_released && base <= on && on < window_end && on <= as_of {
+            -event.obligation_minutes
+        } else {
+            0
+        }
+    };
+
+    assert_eq!(
+        taken_minutes(&events, base, window_end, as_of),
+        counted(&events[0]) + counted(&events[1])
+    );
 }

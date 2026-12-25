@@ -10,22 +10,19 @@ use timekeeper_app::attendance_classification::{
 use timekeeper_contract::work_schedules::{
     OvertimeMonitorResponse, OvertimeMonitorStatus, OvertimeMonitorUserResponse,
 };
-use timekeeper_domain::attendance_classification::DailyClassification;
+use timekeeper_domain::{
+    attendance_classification::DailyClassification,
+    overtime_limits::{
+        fiscal_year_start, highest_average, limit_status, LimitStatus, MonthMinutes,
+        LONGEST_AVERAGE_MONTHS,
+    },
+};
 use timekeeper_infra_postgres::attendance_classification::BatchClassificationSnapshot;
 
 use super::{
     operations::{end_of_month, find_overtime_monitor_settings, OvertimeMonitorSettingsRow},
     RepositoryResult, WorkScheduleRepositoryError,
 };
-
-/// 平均を判定する最長の月数（労基法 36 条 6 項 3 号）。
-const LONGEST_AVERAGE_MONTHS: u32 = 6;
-
-#[derive(Debug, Clone, Copy, Default)]
-struct MonthMinutes {
-    statutory_excess: i64,
-    legal_holiday: i64,
-}
 
 type MinutesByMonth = HashMap<NaiveDate, MonthMinutes>;
 
@@ -40,8 +37,17 @@ pub async fn list_overtime_monitor(
     })?;
     let month_end = end_of_month(month_start)?;
     let settings = find_overtime_monitor_settings(pool, month_end).await?;
-    let fiscal_start = fiscal_year_start(month_start, settings.fiscal_year_start_month)?;
-    let first_month = fiscal_start.min(months_before(month_start, LONGEST_AVERAGE_MONTHS - 1)?);
+    let fiscal_start = u32::try_from(settings.fiscal_year_start_month)
+        .ok()
+        .and_then(|fiscal_month| fiscal_year_start(month_start, fiscal_month))
+        .ok_or_else(|| {
+            WorkScheduleRepositoryError::CorruptData("invalid fiscal year start month".into())
+        })?;
+    let recent_months = recent_months(month_start)?;
+    let first_month = recent_months
+        .iter()
+        .copied()
+        .fold(fiscal_start, NaiveDate::min);
 
     // 週の法定労働時間は月初より前の日から通算し、月末の勤務は翌日の法定休日へ及びうる。
     let window_from = first_month - Duration::days(6);
@@ -72,10 +78,10 @@ pub async fn list_overtime_monitor(
         items.push(user_response(
             user_id,
             &minutes_by_month(&days),
-            month_start,
+            &recent_months,
             fiscal_start,
             &settings,
-        )?);
+        ));
     }
     items.sort_by(|left, right| left.user_id.cmp(&right.user_id));
     Ok(OvertimeMonitorResponse {
@@ -89,22 +95,27 @@ pub async fn list_overtime_monitor(
 fn user_response(
     user_id: &str,
     months: &MinutesByMonth,
-    month_start: NaiveDate,
+    recent_months: &[NaiveDate; LONGEST_AVERAGE_MONTHS],
     fiscal_start: NaiveDate,
     settings: &OvertimeMonitorSettingsRow,
-) -> RepositoryResult<OvertimeMonitorUserResponse> {
-    let month_minutes = months
-        .get(&month_start)
-        .map_or(0, |minutes| minutes.statutory_excess);
+) -> OvertimeMonitorUserResponse {
+    let recent = recent_months.map(|month| months.get(&month).copied().unwrap_or_default());
+    let month_start = recent_months[0];
+    let month_minutes = recent[0].statutory_excess;
     let fiscal_minutes = months
         .iter()
         .filter(|(month, _)| (fiscal_start..=month_start).contains(*month))
         .map(|(_, minutes)| minutes.statutory_excess)
         .sum();
-    let highest_average = highest_average(months, month_start)?;
-    let status =
-        |value, limit| threshold_status(value, i64::from(limit), settings.warning_ratio_percent);
-    Ok(OvertimeMonitorUserResponse {
+    let highest_average = highest_average(&recent);
+    let status = |value, limit| {
+        contract_status(limit_status(
+            value,
+            i64::from(limit),
+            i64::from(settings.warning_ratio_percent),
+        ))
+    };
+    OvertimeMonitorUserResponse {
         user_id: user_id.to_string(),
         month_statutory_excess_minutes: month_minutes,
         fiscal_year_statutory_excess_minutes: fiscal_minutes,
@@ -112,7 +123,7 @@ fn user_response(
         monthly_status: status(month_minutes, settings.monthly_limit_minutes),
         yearly_status: status(fiscal_minutes, settings.yearly_limit_minutes),
         rolling_average_status: status(highest_average, settings.rolling_average_limit_minutes),
-    })
+    }
 }
 
 fn minutes_by_month(days: &[DailyClassification]) -> MinutesByMonth {
@@ -126,55 +137,25 @@ fn minutes_by_month(days: &[DailyClassification]) -> MinutesByMonth {
     })
 }
 
-/// 当月までの直近 2〜6 か月の各平均のうち最大の値。
-///
-/// 端数を切り捨てない。上限をわずかに超えた平均が、上限ちょうどに見えてしまうため。
-fn highest_average(months: &MinutesByMonth, month_start: NaiveDate) -> RepositoryResult<i64> {
-    let mut total = 0;
-    let mut highest = 0;
-    for months_back in 0..LONGEST_AVERAGE_MONTHS {
-        let month = months_before(month_start, months_back)?;
-        total += months.get(&month).map_or(0, |minutes| {
-            minutes.statutory_excess + minutes.legal_holiday
-        });
-        if months_back > 0 {
-            let month_count = i64::from(months_back) + 1;
-            highest = highest.max((total + month_count - 1) / month_count);
-        }
-    }
-    Ok(highest)
-}
-
-fn threshold_status(value: i64, limit: i64, warning_ratio_percent: i16) -> OvertimeMonitorStatus {
-    let warning_at = limit.saturating_mul(i64::from(warning_ratio_percent)) / 100;
-    if value > limit {
-        OvertimeMonitorStatus::Exceeded
-    } else if value >= warning_at {
-        OvertimeMonitorStatus::Warning
-    } else {
-        OvertimeMonitorStatus::Ok
+fn contract_status(status: LimitStatus) -> OvertimeMonitorStatus {
+    match status {
+        LimitStatus::Ok => OvertimeMonitorStatus::Ok,
+        LimitStatus::Warning => OvertimeMonitorStatus::Warning,
+        LimitStatus::Exceeded => OvertimeMonitorStatus::Exceeded,
     }
 }
 
-fn fiscal_year_start(
-    month_start: NaiveDate,
-    fiscal_start_month: i16,
-) -> RepositoryResult<NaiveDate> {
-    let invalid =
-        || WorkScheduleRepositoryError::CorruptData("invalid fiscal year start month".into());
-    let fiscal_month = u32::try_from(fiscal_start_month).map_err(|_| invalid())?;
-    let fiscal_year = if month_start.month() < fiscal_month {
-        month_start.year() - 1
-    } else {
-        month_start.year()
-    };
-    NaiveDate::from_ymd_opt(fiscal_year, fiscal_month, 1).ok_or_else(invalid)
-}
-
-fn months_before(month_start: NaiveDate, months: u32) -> RepositoryResult<NaiveDate> {
-    month_start
-        .checked_sub_months(Months::new(months))
-        .ok_or_else(|| WorkScheduleRepositoryError::CorruptData("invalid rolling window".into()))
+/// 当月から過去へさかのぼる各月の初日。
+fn recent_months(month_start: NaiveDate) -> RepositoryResult<[NaiveDate; LONGEST_AVERAGE_MONTHS]> {
+    let mut months = [month_start; LONGEST_AVERAGE_MONTHS];
+    for index in 1..LONGEST_AVERAGE_MONTHS {
+        months[index] = months[index - 1]
+            .checked_sub_months(Months::new(1))
+            .ok_or_else(|| {
+                WorkScheduleRepositoryError::CorruptData("invalid rolling window".into())
+            })?;
+    }
+    Ok(months)
 }
 
 fn classification_error(error: MonthlyClassificationError) -> WorkScheduleRepositoryError {

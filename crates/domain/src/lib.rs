@@ -4,6 +4,8 @@ use chrono::NaiveDate;
 
 pub mod attendance_classification;
 pub mod leave_ledger;
+pub mod overtime_limits;
+pub mod rest_rules;
 pub mod retention;
 pub mod work_schedules;
 

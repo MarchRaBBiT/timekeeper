@@ -77,3 +77,13 @@ fn expiry_uses_effective_setting() {
         Err(HolidayWorkError::ExpiryConfigurationMissing)
     );
 }
+
+#[test]
+fn expiry_without_a_corresponding_day_follows_the_end_of_the_month() {
+    // 2026-12-31 から 2 か月の期間は 2027-02-28 に満了し、翌日に失効する。
+    let worked_on = NaiveDate::from_ymd_opt(2026, 12, 31).expect("date");
+    assert_eq!(
+        compensatory_expiry(worked_on, Some(2)),
+        Ok(NaiveDate::from_ymd_opt(2027, 3, 1).expect("date"))
+    );
+}

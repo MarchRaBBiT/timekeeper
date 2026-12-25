@@ -73,6 +73,44 @@ pub struct LeaveLot {
 }
 
 impl LeaveLot {
+    fn record(&mut self, event: &LeaveLedgerEvent) {
+        // M-2: 素朴な `+=` は i64 オーバーフロー時にリリースビルドで
+        // ラップアラウンドし、負残高判定を誤って通過させうる。
+        //
+        // 設計判断（詳細は docs/design-docs/leave-entitlement.md 更新は不要、
+        // ここに理由を残す）: `derive_balance` は `Result` を返していないため
+        // 純粋にエラー化すると、この関数を呼ぶ 7 箇所超（`GetLeaveBalance`
+        // / `RunLeaveGrants` / `AdjustLeaveLedger` / 各種 test）すべてに
+        // シグネチャ変更が波及する。一方で `amount_minutes` は
+        // (a) contract 層の `LeaveLedgerAdjustRequest::amount_minutes` が
+        // i32 範囲にバリデーション済み、(b) DB 列も `INTEGER`（i32）で
+        // 永続化時に `i32::try_from` を通す、という 2 段の不変条件で
+        // すでに i32 範囲に収まっている。1 ロットあたり i32 の最大値相当の
+        // イベントを 2^32 件超積み上げない限り i64 accumulator は溢れない
+        // ため、ここでの overflow は「起こり得る通常のエラー」ではなく
+        // 「上流の不変条件が破れた異常事態」。既存の
+        // `.expect("expired lot has expires_at")`（本ファイル）と同様、
+        // saturating で握り潰さず fail-fast する。
+        self.remaining_minutes = self
+            .remaining_minutes
+            .checked_add(event.amount_minutes)
+            .expect(
+                "leave ledger amount_minutes is bounded by contract validation (i32 range) \
+                 and the DB INTEGER column; i64 accumulation overflow means an upstream \
+                 invariant was violated",
+            );
+        if event.kind == LeaveLedgerKind::Expire {
+            self.has_expire_event = true;
+        }
+        if event.opens_lot() {
+            self.granted_minutes += event.amount_minutes;
+            self.granted_at = self.granted_at.or(event.granted_at);
+            self.expires_at = self.expires_at.or(event.expires_at);
+            self.grant_base_date = self.grant_base_date.or(event.grant_base_date);
+            self.day_equivalent_minutes = event.day_equivalent_minutes;
+        }
+    }
+
     /// 時効の遅延評価: `expires_at <= as_of` は失効済みとみなす。
     pub fn is_expired(&self, as_of: NaiveDate) -> bool {
         self.expires_at.is_some_and(|date| date <= as_of)
@@ -130,41 +168,7 @@ pub fn derive_balance(events: &[LeaveLedgerEvent], as_of: NaiveDate) -> LeaveBal
                 lots.last_mut().expect("lot just pushed")
             }
         };
-        // M-2: 素朴な `+=` は i64 オーバーフロー時にリリースビルドで
-        // ラップアラウンドし、負残高判定を誤って通過させうる。
-        //
-        // 設計判断（詳細は docs/design-docs/leave-entitlement.md 更新は不要、
-        // ここに理由を残す）: `derive_balance` は `Result` を返していないため
-        // 純粋にエラー化すると、この関数を呼ぶ 7 箇所超（`GetLeaveBalance`
-        // / `RunLeaveGrants` / `AdjustLeaveLedger` / 各種 test）すべてに
-        // シグネチャ変更が波及する。一方で `amount_minutes` は
-        // (a) contract 層の `LeaveLedgerAdjustRequest::amount_minutes` が
-        // i32 範囲にバリデーション済み、(b) DB 列も `INTEGER`（i32）で
-        // 永続化時に `i32::try_from` を通す、という 2 段の不変条件で
-        // すでに i32 範囲に収まっている。1 ロットあたり i32 の最大値相当の
-        // イベントを 2^32 件超積み上げない限り i64 accumulator は溢れない
-        // ため、ここでの overflow は「起こり得る通常のエラー」ではなく
-        // 「上流の不変条件が破れた異常事態」。既存の
-        // `.expect("expired lot has expires_at")`（本ファイル）と同様、
-        // saturating で握り潰さず fail-fast する。
-        lot.remaining_minutes = lot
-            .remaining_minutes
-            .checked_add(event.amount_minutes)
-            .expect(
-                "leave ledger amount_minutes is bounded by contract validation (i32 range) \
-                 and the DB INTEGER column; i64 accumulation overflow means an upstream \
-                 invariant was violated",
-            );
-        if event.kind == LeaveLedgerKind::Expire {
-            lot.has_expire_event = true;
-        }
-        if event.opens_lot() {
-            lot.granted_minutes += event.amount_minutes;
-            lot.granted_at = lot.granted_at.or(event.granted_at);
-            lot.expires_at = lot.expires_at.or(event.expires_at);
-            lot.grant_base_date = lot.grant_base_date.or(event.grant_base_date);
-            lot.day_equivalent_minutes = event.day_equivalent_minutes;
-        }
+        lot.record(event);
     }
     sort_fifo(&mut lots);
     let available_minutes = lots.iter().map(|lot| lot.available_minutes(as_of)).sum();
@@ -389,18 +393,7 @@ pub fn annual_obligations(
         else {
             continue;
         };
-        let taken_minutes: i64 = events
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event.kind,
-                    LeaveLedgerKind::Consume | LeaveLedgerKind::Release
-                ) && event.effective_on >= base
-                    && event.effective_on < window_end
-                    && event.effective_on <= as_of
-            })
-            .map(|event| -event.obligation_minutes)
-            .sum();
+        let taken_minutes = taken_minutes(events, base, window_end, as_of);
         let required_minutes = rule.required_days * day_equivalent_minutes;
         let status = obligation_status(
             required_minutes,
@@ -421,6 +414,27 @@ pub fn annual_obligations(
         });
     }
     windows
+}
+
+/// `base` から `window_end` の前日までに取得し、`as_of` までに発生した分の合計。
+fn taken_minutes(
+    events: &[LeaveLedgerEvent],
+    base: NaiveDate,
+    window_end: NaiveDate,
+    as_of: NaiveDate,
+) -> i64 {
+    events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.kind,
+                LeaveLedgerKind::Consume | LeaveLedgerKind::Release
+            ) && event.effective_on >= base
+                && event.effective_on < window_end
+                && event.effective_on <= as_of
+        })
+        .map(|event| -event.obligation_minutes)
+        .sum()
 }
 
 fn obligation_status(

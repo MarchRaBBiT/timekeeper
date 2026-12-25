@@ -1,8 +1,9 @@
-use chrono::{Months, NaiveDate};
+use chrono::NaiveDate;
 use thiserror::Error;
 use timekeeper_contract::holiday_work::{
     HolidayWorkBenefit, HolidayWorkRequestStatus, SubmitHolidayWorkRequest,
 };
+use timekeeper_domain::leave_ledger::grant_expiry_date;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum HolidayWorkError {
@@ -60,7 +61,6 @@ pub fn compensatory_expiry(
     let months = expiry_months
         .filter(|months| *months > 0)
         .ok_or(HolidayWorkError::ExpiryConfigurationMissing)?;
-    worked_on
-        .checked_add_months(Months::new(months))
+    grant_expiry_date(worked_on, i64::from(months))
         .ok_or(HolidayWorkError::ExpiryConfigurationMissing)
 }

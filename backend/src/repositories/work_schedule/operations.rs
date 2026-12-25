@@ -13,6 +13,7 @@ use timekeeper_domain::{
         build_actual_intervals, classify_days, reaches_unresolved_legal_holiday, week_start_date,
         ClassificationDayInput, WorkRuleParameters,
     },
+    rest_rules::{has_insufficient_break, has_insufficient_rest, BreakRule},
     work_schedules::{ResolvedDayKind, ScheduleType},
 };
 use uuid::Uuid;
@@ -119,6 +120,17 @@ pub(super) struct OvertimeMonitorSettingsRow {
     break_six_hour_minimum_minutes: i32,
     break_eight_hour_threshold_minutes: i32,
     break_eight_hour_minimum_minutes: i32,
+}
+
+impl OvertimeMonitorSettingsRow {
+    fn break_rule(&self) -> BreakRule {
+        BreakRule {
+            six_hour_threshold_minutes: i64::from(self.break_six_hour_threshold_minutes),
+            six_hour_minimum_minutes: i64::from(self.break_six_hour_minimum_minutes),
+            eight_hour_threshold_minutes: i64::from(self.break_eight_hour_threshold_minutes),
+            eight_hour_minimum_minutes: i64::from(self.break_eight_hour_minimum_minutes),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, FromRow)]
@@ -624,7 +636,7 @@ fn add_insufficient_rest_anomalies<'a>(
                 if row.date >= from
                     && row.date <= to
                     && minimum_rest_minutes
-                        .is_some_and(|minimum| (clock_in - clock_out).num_minutes() < minimum)
+                        .is_some_and(|minimum| has_insufficient_rest(clock_out, clock_in, minimum))
                 {
                     items.push(anomaly(
                         &row.user_id,
@@ -703,18 +715,11 @@ fn add_break_anomalies(
     break_totals: &HashMap<String, i64>,
     settings: OvertimeMonitorSettingsRow,
 ) {
-    let Some(work_minutes) = raw_work_minutes(attendance) else {
+    let Some(span_minutes) = raw_work_minutes(attendance) else {
         return;
     };
     let break_minutes = break_totals.get(&attendance.id).copied().unwrap_or(0);
-    let required = if work_minutes > i64::from(settings.break_eight_hour_threshold_minutes) {
-        i64::from(settings.break_eight_hour_minimum_minutes)
-    } else if work_minutes > i64::from(settings.break_six_hour_threshold_minutes) {
-        i64::from(settings.break_six_hour_minimum_minutes)
-    } else {
-        0
-    };
-    if required > 0 && break_minutes < required {
+    if has_insufficient_break(span_minutes, break_minutes, &settings.break_rule()) {
         items.push(anomaly(
             user_id,
             work_date,
