@@ -1052,6 +1052,63 @@ async fn anomaly_list_detects_overtime_punctuality_absence_and_break_warnings() 
 }
 
 #[tokio::test]
+async fn forty_five_minutes_of_break_is_sufficient_for_exactly_eight_hours_of_work() {
+    let _guard = integration_guard().await;
+    let pool = test_pool().await;
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("run migrations");
+    let admin = seed_user(&pool, UserRole::Manager, true).await;
+    let within_eight_hours = seed_user(&pool, UserRole::Employee, false).await;
+    let over_eight_hours = seed_user(&pool, UserRole::Employee, false).await;
+    let work_date = date(2026, 7, 1);
+    let at = |hour, minute| work_date.and_hms_opt(hour, minute, 0).expect("time");
+    for (user, clock_out) in [
+        (&within_eight_hours, at(17, 45)),
+        (&over_eight_hours, at(17, 46)),
+    ] {
+        seed_work_schedule_for_user(&pool, user.id, "non_working").await;
+        let attendance =
+            seed_attendance(&pool, user.id, work_date, Some(at(9, 0)), Some(clock_out)).await;
+        seed_break_record(&pool, attendance.id, at(12, 0), Some(at(12, 45))).await;
+    }
+    let generated = request_json(
+        router(pool.clone(), admin.clone()),
+        "POST",
+        "/api/admin/work-schedule-projections/generate",
+        Some(json!({
+            "user_ids": [within_eight_hours.id.to_string(), over_eight_hours.id.to_string()],
+            "from": "2026-07-01",
+            "to": "2026-07-01"
+        })),
+    )
+    .await;
+    assert_eq!(generated.0, StatusCode::OK);
+
+    for (user, expected) in [(within_eight_hours, false), (over_eight_hours, true)] {
+        let (status, body) = request_json(
+            router(pool.clone(), admin.clone()),
+            "GET",
+            &format!(
+                "/api/admin/work-schedule-anomalies?user_id={}&from=2026-07-01&to=2026-07-01",
+                user.id
+            ),
+            None,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK);
+        let reported = body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|item| item["kind"] == "insufficient_break");
+        assert_eq!(reported, expected);
+    }
+}
+
+#[tokio::test]
 async fn overtime_calculation_deducts_break_minutes() {
     let _guard = integration_guard().await;
     let pool = test_pool().await;
