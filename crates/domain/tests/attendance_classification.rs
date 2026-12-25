@@ -154,6 +154,43 @@ fn overnight_shift_is_judged_as_one_continuous_workday() {
     assert_eq!(result[0].work_date, date(2026, 7, 31));
 }
 
+// --- legal holiday across midnight (Decision 6) -------------------------------
+
+#[test]
+fn flex_shift_into_a_legal_holiday_keeps_only_the_holiday_part() {
+    // 土曜 20:00-翌 2:00。flex でも、日曜 0:00 以降は法定休日労働になる。
+    let mut saturday = workday(
+        date(2026, 7, 11),
+        480,
+        vec![interval(at(2026, 7, 11, 20, 0), at(2026, 7, 12, 2, 0))],
+    );
+    saturday.schedule_type = ScheduleType::Flex;
+    let mut sunday = non_working_day(date(2026, 7, 12), Vec::new());
+    sunday.schedule_type = ScheduleType::Flex;
+
+    let result = classify_days(&[saturday, sunday]);
+
+    assert_eq!(result[0].actual_minutes, 360);
+    assert_eq!(result[0].legal_holiday_minutes, 120);
+    assert_eq!(result[0].statutory_excess_minutes, 0);
+}
+
+#[test]
+fn a_designated_weekday_that_is_a_workday_is_not_a_legal_holiday_after_midnight() {
+    // 日曜が振替等で勤務日になっている場合は、0 時をまたいでも一勤務のまま判定する。
+    let saturday = workday(
+        date(2026, 7, 11),
+        480,
+        vec![interval(at(2026, 7, 11, 20, 0), at(2026, 7, 12, 6, 0))],
+    );
+    let sunday = workday(date(2026, 7, 12), 480, Vec::new());
+
+    let result = classify_days(&[saturday, sunday]);
+
+    assert_eq!(result[0].legal_holiday_minutes, 0);
+    assert_eq!(result[0].statutory_excess_minutes, 120);
+}
+
 // --- weekly statutory judgment (Decision 5) ----------------------------------
 
 fn full_week_of_480(days_of_week: &[NaiveDate]) -> Vec<ClassificationDayInput> {

@@ -1,8 +1,7 @@
 use chrono::NaiveDate;
 use timekeeper_domain::leave_ledger::{
-    allocate_fifo, annual_obligations, derive_balance, grant_expiry_date, pending_expirations,
-    scheduled_grant_tenure_months, FifoAllocationError, LeaveLedgerEvent, LeaveLedgerKind,
-    LeaveObligationRule, ObligationStatus,
+    allocate_fifo, annual_obligations, derive_balance, pending_expirations, FifoAllocationError,
+    LeaveLedgerEvent, LeaveLedgerKind, LeaveObligationRule, ObligationStatus,
 };
 
 fn date(year: i32, month: u32, day: u32) -> NaiveDate {
@@ -196,48 +195,6 @@ fn adjust_opening_a_new_lot_behaves_like_a_grant_lot() {
     let lot = &balance.lots[0];
     assert_eq!(lot.granted_minutes, 2400);
     assert_eq!(lot.expires_at, Some(date(2027, 10, 1)));
-}
-
-#[test]
-fn scheduled_grant_tenure_matches_six_months_then_yearly() {
-    let hire = date(2020, 4, 1);
-    assert_eq!(
-        scheduled_grant_tenure_months(hire, date(2020, 10, 1)),
-        Some(6)
-    );
-    assert_eq!(
-        scheduled_grant_tenure_months(hire, date(2021, 10, 1)),
-        Some(18)
-    );
-    assert_eq!(
-        scheduled_grant_tenure_months(hire, date(2026, 10, 1)),
-        Some(78)
-    );
-    assert_eq!(scheduled_grant_tenure_months(hire, date(2021, 4, 1)), None);
-    assert_eq!(scheduled_grant_tenure_months(hire, date(2020, 9, 30)), None);
-}
-
-#[test]
-fn scheduled_grant_tenure_clamps_month_end_hire_dates() {
-    // 8/31 入社 + 6 ヶ月 = 2/28（非閏年の月末クランプ）。
-    let hire = date(2020, 8, 31);
-    assert_eq!(
-        scheduled_grant_tenure_months(hire, date(2021, 2, 28)),
-        Some(6)
-    );
-    assert_eq!(scheduled_grant_tenure_months(hire, date(2021, 3, 2)), None);
-}
-
-#[test]
-fn grant_expiry_date_adds_expiry_months() {
-    assert_eq!(
-        grant_expiry_date(date(2026, 7, 1), 24),
-        Some(date(2028, 7, 1))
-    );
-    assert_eq!(
-        grant_expiry_date(date(2024, 2, 29), 24),
-        Some(date(2026, 2, 28))
-    );
 }
 
 fn obligation_rule() -> LeaveObligationRule {

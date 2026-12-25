@@ -46,6 +46,7 @@
 | 14 | departments_resource リフレッシュ | 未返済（key は `bool` のまま） |
 | 15 | 既存 failing integration test 6 件 | 返済済み。PR #456 後の認可・schema に test を追従し、対象 2 suite は 15 passed / 0 failed（2026-07-30 再実測） |
 | 16 | 勤怠修正承認の管理 UI 未配線 | 新規（2026-07-04 登録）。approve/reject が API 直叩きでしか実行できない |
+| 17 | 法令基準の計算に実装が未追随 | 新規（2026-12-25 登録）。検証・テストを先に更新したため、対応するものは失敗する |
 
 ## Priority Queue
 
@@ -789,6 +790,29 @@ queue のメッセージ型を `notification_kind` + payload の internally-tagg
 3. UI 配線後、RUNBOOK の該当 Notes を UI 手順へ書き換える
 
 ---
+
+### 17. P1: 法令基準の計算に実装が未追随
+
+#### Status
+
+2026-12-25 登録。検証・テストを法令に合わせて先に更新した。実装を直すまで、次の検証・テストは失敗する。
+
+| 法令 | 現行実装 | 失敗する検証・テスト |
+|---|---|---|
+| 法定休日労働は暦日 0:00〜24:00 の分（労基法 35 条・37 条、平 6.5.31 基発 331 号） | 勤務の全量を `work_date` の日種別で決める | 証明 `legal_holiday_work_ends_at_midnight`、`work_continuing_into_a_legal_holiday_counts_from_midnight`、テスト `flex_shift_into_a_legal_holiday_keeps_only_the_holiday_part`、`month_end_shift_into_a_legal_holiday_uses_the_first_day_of_the_next_month` |
+| 応当日が無い期間は月末に満了する（民法 143 条、労基法 39 条・115 条） | 月末へ丸め、1 日早く付与・失効・終了する。2 回目以降の基準日を入社日から数える | 証明 `grant_base_dates_follow_the_completed_service_periods`、`leave_is_usable_for_two_full_years_from_the_grant`、`obligation_window_lasts_one_full_year_from_the_base_date` |
+| 時間単位年休は 1 時間の整数倍（労基法 39 条 4 項） | 分単位の申請を受け付ける | `annual_hour_leave_rejects_durations_that_are_not_whole_hours` |
+| 上限規制の対象は法定労働時間を超えた分（労基法 32 条・36 条） | 所定労働時間を超えた分を数える | `overtime_monitor_ignores_work_within_statutory_hours` |
+| 限度時間は「超えない」こと（労基法 36 条 3 項） | 上限ちょうどを `exceeded` にする | `overtime_calculation_deducts_break_minutes` |
+| 法定休日労働は限度時間に数えず、複数月平均に数える（労基法 36 条 4 項・6 項） | 月・年・平均のすべてに数える | `overtime_monitor_counts_legal_holiday_work_only_in_the_rolling_average` |
+| 2〜6 か月のどの平均も 80 時間以内（労基法 36 条 6 項 3 号） | 6 か月平均だけを見る | `overtime_monitor_checks_every_average_from_two_to_six_months` |
+
+#### まだテストが無い差分
+
+- 休日労働を含めて単月 100 時間未満（労基法 36 条 6 項 2 号）。設定値はあるが、監視 API に判定項目が無い
+- 時間単位年休は年 5 日以内（労基法 39 条 4 項 2 号）
+- 基準日や失効日をまたぐ年休の、日ごとの帰属。現行は申請の開始日へまとめて計上する
+- flex の法定外労働は監視 API の対象外になっている
 
 ## Suggested Execution Order
 

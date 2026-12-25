@@ -113,10 +113,15 @@ fn any_treatment() -> DayTreatment {
 }
 
 fn any_day(statutory_daily: i64, statutory_weekly: i64) -> DayMinutes<u8> {
+    let treatment = any_treatment();
+    let actual = any_in(0, 2 * DAY);
+    // 法定休日労働は暦日の 24 時までなので、全量が休日労働になるのは 1 日分まで。
+    // 0 時をまたぐ勤務の切り分けは `attendance_classification/proofs.rs` で確認する。
+    kani::assume(treatment != DayTreatment::LegalHoliday || actual <= DAY);
     DayMinutes {
         week: kani::any(),
-        treatment: any_treatment(),
-        actual: any_in(0, 2 * DAY),
+        treatment,
+        actual,
         expected: any_in(-1, DAY),
         statutory_daily,
         statutory_weekly,
