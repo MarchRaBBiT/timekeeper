@@ -285,7 +285,7 @@ mod host_tests {
             then.status(200).json_body(serde_json::json!({}));
         });
         server.mock(|when, then| {
-            when.method(POST).path("/api/admin/mfa/reset");
+            when.method(POST).path("/api/admin/users/u1/reset-mfa");
             then.status(200).json_body(serde_json::json!({}));
         });
         server.mock(|when, then| {

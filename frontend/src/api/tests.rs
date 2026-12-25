@@ -197,7 +197,7 @@ async fn api_client_admin_and_auth_endpoints_succeed() {
         then.status(200).json_body(user_json("u2"));
     });
     server.mock(|when, then| {
-        when.method(POST).path("/api/admin/mfa/reset");
+        when.method(POST).path("/api/admin/users/u1/reset-mfa");
         then.status(200).json_body(json!({}));
     });
     server.mock(|when, then| {

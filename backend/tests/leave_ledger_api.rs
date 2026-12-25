@@ -39,7 +39,14 @@ fn router(pool: PgPool, user: User) -> Router {
             "/api/admin/users/{user_id}/hire-date",
             put(admin::set_user_hire_date),
         )
-        .layer(Extension(state.clone()))
+        .route(
+            "/api/admin/leave-types",
+            get(admin::list_leave_types).post(admin::create_leave_type),
+        )
+        .route(
+            "/api/admin/leave-types/{code}",
+            put(admin::update_leave_type).delete(admin::delete_leave_type),
+        )
         .layer(Extension(user))
         .with_state(state)
 }
@@ -371,4 +378,67 @@ async fn adjust_new_lot_requires_expires_at_at_the_database_level() {
     .execute(&pool)
     .await
     .expect("existing-lot adjust without granted_at must be allowed");
+}
+
+#[tokio::test]
+async fn system_admin_can_create_list_update_and_delete_leave_type() {
+    let _guard = integration_guard().await;
+    let pool = test_pool().await;
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("migrate");
+    let admin_user = seed_user(&pool, UserRole::Manager, true).await;
+    let code = format!("t{}", &Uuid::new_v4().simple().to_string()[..12]);
+    let item_uri = format!("/api/admin/leave-types/{code}");
+
+    let (status, body) = request_json(
+        router(pool.clone(), admin_user.clone()),
+        "POST",
+        "/api/admin/leave-types",
+        Some(json!({
+            "code": code,
+            "name": "Volunteer",
+            "is_paid": true,
+            "balance_tracked": false,
+            "allowed_units": ["day"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let (status, body) = request_json(
+        router(pool.clone(), admin_user.clone()),
+        "PUT",
+        &item_uri,
+        Some(json!({
+            "name": "Volunteer leave",
+            "is_paid": false,
+            "balance_tracked": false,
+            "allowed_units": ["day"],
+            "is_active": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = request_json(
+        router(pool.clone(), admin_user.clone()),
+        "GET",
+        "/api/admin/leave-types",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let listed = body
+        .as_array()
+        .expect("leave type list")
+        .iter()
+        .find(|item| item["code"] == json!(code))
+        .expect("created leave type is listed");
+    assert_eq!(listed["name"], json!("Volunteer leave"));
+    assert_eq!(listed["is_paid"], json!(false));
+
+    let (status, body) = request_json(router(pool, admin_user), "DELETE", &item_uri, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 }
