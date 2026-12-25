@@ -1,8 +1,8 @@
 //! 勤怠区分の Kani 証明。実行は `cargo kani -p timekeeper-domain`。
 //!
 //! 期待値は実装の式を写さず、整数分の仕様として書く。
-//! 1 日・1 区間の入力に限った有界検証で、時刻は分単位とする。複数日の週次累積、休憩の控除、
-//! 深夜帯は chrono を含めると求解が終わらないため、`arithmetic/proofs.rs` で整数として扱う。
+//! 1 勤務・1 区間（翌日末まで）に限った有界検証で、時刻は分単位とする。複数日の週次累積、
+//! 法定休日をはさむ日次の通算、休憩の控除、深夜帯は chrono を含めると求解が終わらないため、`arithmetic/proofs.rs` で整数として扱う。
 
 use super::*;
 
@@ -170,6 +170,30 @@ fn day_kind_and_schedule_type_select_the_bucket() {
         assert_eq!(result.scheduled_minutes, minutes.min(480).min(expected));
         assert_partition(&result);
     }
+}
+
+/// 翌日へ続く勤務は、0:00 までが当日、0:00 以降が翌日の分になる。
+#[kani::proof]
+#[kani::unwind(4)]
+fn work_is_divided_between_days_at_midnight() {
+    let (start, end) = (any_in(0, DAY - 1), any_in(0, 2 * DAY - 1));
+    kani::assume(start < end);
+    let (end_date, end_minute) = if end < DAY {
+        (date(11), end)
+    } else {
+        (date(12), end - DAY)
+    };
+
+    let mut segments = split_at_midnights(ActualWorkInterval {
+        start: date(11).and_time(time(start)),
+        end: end_date.and_time(time(end_minute)),
+    });
+
+    assert_eq!(segments.next(), Some((date(11), end.min(DAY) - start)));
+    let after_midnight = (end > DAY).then(|| (date(12), end - DAY));
+    assert_eq!(segments.next(), after_midnight);
+    assert_eq!(segments.next(), None);
+    kani::cover!(after_midnight.is_some());
 }
 
 #[kani::proof]

@@ -73,11 +73,47 @@ impl NightBand {
     }
 }
 
-/// 日の扱い。法定休日の判定は勤務形態より優先する。
+/// 0:00 で区切った勤務の一部分。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ShiftSegment {
+    pub minutes: i64,
+    pub on_legal_holiday: bool,
+}
+
+/// 1 勤務の内訳。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct ShiftMinutes {
+    /// Decision 6: 法定休日の暦日に働いた分。日次・週次の法定判定から除外する。
+    pub legal_holiday: i64,
+    pub ordinary: i64,
+    /// `ordinary` のうち、勤務の開始から通算して日次法定労働時間に収まる分。
+    pub within_daily_limit: i64,
+}
+
+/// 時系列の部分から 1 勤務の内訳を求める。
+///
+/// 日次の通算を法定休日の前後で打ち切らないのは、0:00 をまたいでも一つの継続勤務であるため。
+pub(super) fn split_shift(
+    segments: impl IntoIterator<Item = ShiftSegment>,
+    statutory_daily: i64,
+) -> ShiftMinutes {
+    let mut shift = ShiftMinutes::default();
+    let mut daily_remaining = statutory_daily.max(0);
+    for segment in segments {
+        if segment.on_legal_holiday {
+            shift.legal_holiday += segment.minutes;
+        } else {
+            shift.ordinary += segment.minutes;
+            shift.within_daily_limit += segment.minutes.min(daily_remaining);
+        }
+        daily_remaining = (daily_remaining - segment.minutes).max(0);
+    }
+    shift
+}
+
+/// 法定休日労働を除いた分の扱い。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DayTreatment {
-    /// Decision 6: 全量が法定休日労働。日次・週次の法定判定から除外する。
-    LegalHoliday,
     /// Decision 8: 日次・週次判定の対象外。清算期間単位で別途区分する。
     Flex,
     Regular,
@@ -88,9 +124,8 @@ pub(super) struct DayMinutes<W> {
     /// 属する週の識別子（週の開始日）。
     pub week: W,
     pub treatment: DayTreatment,
-    pub actual: i64,
+    pub shift: ShiftMinutes,
     pub expected: i64,
-    pub statutory_daily: i64,
     pub statutory_weekly: i64,
 }
 
@@ -119,26 +154,18 @@ pub(super) fn classify_day<W: PartialEq>(
         .map_or(0, |tally| tally.counted);
 
     let (buckets, newly_counted) = match day.treatment {
-        DayTreatment::LegalHoliday => (
-            Buckets {
-                legal_holiday: day.actual,
-                ..Buckets::default()
-            },
-            0,
-        ),
         DayTreatment::Flex => (Buckets::default(), 0),
         DayTreatment::Regular => {
             // Decision 4・5: 週次累積は「日次法定外にならなかった分」のみを対象とする。
-            let countable = day.actual.min(day.statutory_daily.max(0));
             let available = (day.statutory_weekly - counted).max(0);
-            let statutory = countable.min(available);
+            let statutory = day.shift.within_daily_limit.min(available);
             // Decision 7: 所定内 / 法定内残業は日次の分量比較。
             let scheduled = statutory.min(day.expected.max(0));
             (
                 Buckets {
                     scheduled,
                     statutory_within: statutory - scheduled,
-                    statutory_excess: day.actual - statutory,
+                    statutory_excess: day.shift.ordinary - statutory,
                     legal_holiday: 0,
                 },
                 statutory,
@@ -147,7 +174,10 @@ pub(super) fn classify_day<W: PartialEq>(
     };
 
     (
-        buckets,
+        Buckets {
+            legal_holiday: day.shift.legal_holiday,
+            ..buckets
+        },
         WeekTally {
             week: day.week,
             counted: counted + newly_counted,

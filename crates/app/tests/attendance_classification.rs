@@ -484,6 +484,54 @@ async fn flex_period_excludes_legal_holiday_minutes_from_actual() {
 }
 
 #[tokio::test]
+async fn month_end_shift_into_a_legal_holiday_uses_the_first_day_of_the_next_month() {
+    // 10/31(土) 22:00 → 11/1(日) 6:00。11/1 は翌月かつ翌週だが、0 時以降は法定休日労働になる。
+    let mut resolved = fixed_month(2026, 10, "v1", 420);
+    resolved.extend(fixed_month(2026, 11, "v1", 420));
+    let use_case = use_case(FakeRepository {
+        resolved,
+        actuals: vec![DayActuals {
+            work_date: date(2026, 10, 31),
+            clock_in_time: Some(at(2026, 10, 31, 22, 0)),
+            clock_out_time: Some(at(2026, 11, 1, 6, 0)),
+            breaks: Vec::new(),
+        }],
+        rules: vec![default_rule_row()],
+        ..FakeRepository::default()
+    });
+
+    let result = use_case.execute(query(2026, 10)).await.expect("calculated");
+    let MonthlyClassification::Calculated(calculated) = result else {
+        panic!("expected calculated, got {result:?}");
+    };
+    assert_eq!(calculated.totals.actual_minutes, 480);
+    assert_eq!(calculated.totals.legal_holiday_minutes, 360);
+    assert_eq!(calculated.totals.statutory_within_minutes, 120);
+    assert_eq!(calculated.totals.statutory_excess_minutes, 0);
+}
+
+#[tokio::test]
+async fn shift_into_an_unresolved_legal_holiday_fails_closed() {
+    // 11/1(日) の勤務予定が無いと、0 時以降が法定休日労働かどうかを決められない。
+    let use_case = use_case(FakeRepository {
+        resolved: fixed_month(2026, 10, "v1", 420),
+        actuals: vec![DayActuals {
+            work_date: date(2026, 10, 31),
+            clock_in_time: Some(at(2026, 10, 31, 22, 0)),
+            clock_out_time: Some(at(2026, 11, 1, 6, 0)),
+            breaks: Vec::new(),
+        }],
+        rules: vec![default_rule_row()],
+        ..FakeRepository::default()
+    });
+
+    assert_eq!(
+        use_case.execute(query(2026, 10)).await,
+        Ok(MonthlyClassification::UnresolvedDays)
+    );
+}
+
+#[tokio::test]
 async fn mixed_fixed_and_flex_month_reports_not_applicable_but_classifies_fixed_days() {
     let mut resolved = flex_month(2026, 7, "v1");
     for day in resolved.iter_mut().filter(|day| day.work_date.day() <= 15) {

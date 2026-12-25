@@ -1068,7 +1068,7 @@ async fn overtime_calculation_deducts_break_minutes() {
         "PUT",
         "/api/admin/overtime-monitor/settings",
         Some(json!({
-            "valid_from": "2026-01-01",
+            "valid_from": "2026-07-31",
             "fiscal_year_start_month": 4,
             "monthly_limit_minutes": 120,
             "yearly_limit_minutes": 600,
@@ -1189,6 +1189,10 @@ async fn overtime_calculation_deducts_break_minutes() {
         None,
     )
     .await;
+    sqlx::query("DELETE FROM overtime_monitor_settings WHERE valid_from = DATE '2026-07-31'")
+        .execute(&pool)
+        .await
+        .expect("delete test-specific overtime settings");
     assert_eq!(monitor_status, StatusCode::OK);
     let employee_row = monitor_body["items"]
         .as_array()
@@ -1197,6 +1201,140 @@ async fn overtime_calculation_deducts_break_minutes() {
         .find(|item| item["user_id"] == employee.id.to_string())
         .expect("employee row");
     assert_eq!(employee_row["month_statutory_excess_minutes"], 120);
+    // 労基法 36 条 3 項: 限度時間ちょうどは「超えない」範囲に収まる。
+    assert_eq!(employee_row["monthly_status"], "warning");
+}
+
+/// 上限 120 分（月・複数月平均）、600 分（年）で `days` の勤務を監視した、7 月の行を返す。
+///
+/// 各要素は勤務日、始業時、終業時、所定分、勤務日の種別。休憩は無い。
+async fn july_overtime_row(days: &[(NaiveDate, u32, u32, i32, &str)]) -> Value {
+    let pool = test_pool().await;
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("run migrations");
+    let admin = seed_user(&pool, UserRole::Manager, true).await;
+    let employee = seed_user(&pool, UserRole::Employee, false).await;
+    seed_work_schedule_for_user(&pool, employee.id, "non_working").await;
+    let (status, body) = request_json(
+        router(pool.clone(), admin.clone()),
+        "PUT",
+        "/api/admin/overtime-monitor/settings",
+        Some(json!({
+            "valid_from": "2026-07-31",
+            "fiscal_year_start_month": 4,
+            "monthly_limit_minutes": 120,
+            "yearly_limit_minutes": 600,
+            "rolling_average_limit_minutes": 120,
+            "single_month_absolute_limit_minutes": 300,
+            "warning_ratio_percent": 50,
+            "overtime_request_tolerance_minutes": 0
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    for &(work_date, start_hour, end_hour, expected_minutes, day_kind) in days {
+        let (status, body) = request_json(
+            router(pool.clone(), admin.clone()),
+            "POST",
+            "/api/admin/work-schedule-projections/generate",
+            Some(json!({
+                "user_ids": [employee.id.to_string()],
+                "from": work_date,
+                "to": work_date
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        sqlx::query(
+            "UPDATE resolved_workdays SET day_kind = $3, expected_work_minutes = $4
+             WHERE user_id = $1 AND work_date = $2",
+        )
+        .bind(employee.id.to_string())
+        .bind(work_date)
+        .bind(day_kind)
+        .bind(expected_minutes)
+        .execute(&pool)
+        .await
+        .expect("adjust resolved workday");
+        seed_attendance(
+            &pool,
+            employee.id,
+            work_date,
+            work_date.and_hms_opt(start_hour, 0, 0),
+            work_date.and_hms_opt(end_hour, 0, 0),
+        )
+        .await;
+    }
+
+    let (status, body) = request_json(
+        router(pool.clone(), admin),
+        "GET",
+        "/api/admin/overtime-monitor?year=2026&month=7",
+        None,
+    )
+    .await;
+    sqlx::query("DELETE FROM overtime_monitor_settings WHERE valid_from = DATE '2026-07-31'")
+        .execute(&pool)
+        .await
+        .expect("delete test-specific overtime settings");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["user_id"] == employee.id.to_string())
+        .expect("employee row")
+        .clone()
+}
+
+/// 労基法 32 条・36 条: 上限規制の対象は、所定ではなく法定労働時間を超えた分。
+#[tokio::test]
+async fn overtime_monitor_ignores_work_within_statutory_hours() {
+    let _guard = integration_guard().await;
+
+    // 所定 7 時間の日に、8 時間と 9 時間働く。
+    let row = july_overtime_row(&[
+        (date(2026, 7, 7), 9, 17, 420, "scheduled_workday"),
+        (date(2026, 7, 8), 9, 18, 420, "scheduled_workday"),
+    ])
+    .await;
+
+    assert_eq!(row["month_statutory_excess_minutes"], 60);
+    assert_eq!(row["fiscal_year_statutory_excess_minutes"], 60);
+}
+
+/// 労基法 36 条 4 項・6 項 3 号: 法定休日労働は月・年の限度時間に数えず、複数月平均には数える。
+#[tokio::test]
+async fn overtime_monitor_counts_legal_holiday_work_only_in_the_rolling_average() {
+    let _guard = integration_guard().await;
+
+    // 6/28 と 7/5 は日曜（法定休日）。2 か月平均は 180 分で上限 120 分を超える。
+    let row = july_overtime_row(&[
+        (date(2026, 6, 28), 9, 12, 0, "scheduled_non_working_day"),
+        (date(2026, 7, 5), 9, 12, 0, "scheduled_non_working_day"),
+    ])
+    .await;
+
+    assert_eq!(row["month_statutory_excess_minutes"], 0);
+    assert_eq!(row["monthly_status"], "ok");
+    assert_eq!(row["fiscal_year_statutory_excess_minutes"], 0);
+    assert_eq!(row["yearly_status"], "ok");
+    assert_eq!(row["rolling_average_status"], "exceeded");
+}
+
+/// 労基法 36 条 6 項 3 号: 2〜6 か月のどの平均も上限を超えてはならない。
+#[tokio::test]
+async fn overtime_monitor_checks_every_average_from_two_to_six_months() {
+    let _guard = integration_guard().await;
+
+    // 7 月だけに 300 分。6 か月平均は 50 分だが、2 か月平均は 150 分になる。
+    let row = july_overtime_row(&[(date(2026, 7, 7), 8, 21, 480, "scheduled_workday")]).await;
+
+    assert_eq!(row["month_statutory_excess_minutes"], 300);
+    assert_eq!(row["rolling_average_status"], "exceeded");
 }
 
 #[tokio::test]

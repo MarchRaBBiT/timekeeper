@@ -622,6 +622,29 @@ async fn run_grants_is_idempotent_per_base_date() {
 }
 
 #[tokio::test]
+async fn run_grants_does_not_repeat_a_grant_recorded_on_the_clamped_month_end() {
+    // 8/31 入社の最初の基準日は 3/1。以前の計算は 2/28 として付与していた。
+    let ledger = FakeLedger::seeded(vec![StoredLeaveLedgerEntry {
+        granted_at: Some(date(2026, 2, 28)),
+        expires_at: Some(date(2028, 2, 28)),
+        grant_base_date: Some(date(2026, 2, 28)),
+        ..stored_entry(LeaveLedgerKind::Grant, "lot-1", 4800, ts(2026, 2, 28))
+    }]);
+    let rules = FakeRules::standard();
+    let users = FakeUsers::with(vec![candidate("user-1", Some(date(2025, 8, 31)))]);
+
+    let report = RunLeaveGrants::new(&ledger, &rules, &users)
+        .execute(run_command(date(2026, 3, 1), false))
+        .await
+        .expect("run grants");
+
+    assert_eq!(
+        report.skipped,
+        vec![("user-1".to_string(), GrantSkipReason::AlreadyGranted)]
+    );
+}
+
+#[tokio::test]
 async fn run_grants_backfills_expirations_idempotently() {
     let expired_grant = StoredLeaveLedgerEntry {
         id: "entry-1".to_string(),

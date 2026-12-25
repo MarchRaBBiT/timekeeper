@@ -4,16 +4,22 @@
 //! 実労働区間の列（Decision 2）。出力は基本区分 4 種（所定内 / 法定内残業 /
 //! 法定外残業 / 法定休日）の partition と深夜 overlay の分値（整数分・丸めなし）。
 
+use std::iter;
+
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
 
 use crate::work_schedules::{ResolvedDayKind, ScheduleType};
 
-use arithmetic::{classify_day, subtract_breaks, DayMinutes, DayTreatment, NightBand, WeekTally};
+use arithmetic::{
+    classify_day, split_shift, subtract_breaks, DayMinutes, DayTreatment, NightBand, ShiftSegment,
+    WeekTally,
+};
 
 mod arithmetic;
 #[cfg(kani)]
 mod proofs;
 
+const MINUTES_PER_DAY: i64 = 24 * 60;
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
 const NANOS_PER_MINUTE: i128 = 60 * NANOS_PER_SECOND;
 
@@ -107,22 +113,39 @@ pub fn week_start_date(date: NaiveDate, week_start_weekday: u8) -> NaiveDate {
 ///
 /// 呼び出し側は週次判定（Decision 5）のため、対象月に重なる週の全日
 /// （前月末・翌月頭を含む）を渡すこと。欠測日（入力に無い日）は 0 分として扱われる。
+/// 0:00 をまたぐ勤務の休日判定（Decision 6）のため、最後の勤務の翌日も打刻の有無によらず渡すこと。
+/// 翌日の欠落は [`reaches_unresolved_legal_holiday`] で検出できる。
 pub fn classify_days(days: &[ClassificationDayInput]) -> Vec<DailyClassification> {
     let mut ordered: Vec<&ClassificationDayInput> = days.iter().collect();
     ordered.sort_by_key(|day| day.work_date);
 
+    let is_legal_holiday_on = |date: NaiveDate| {
+        days.iter()
+            .any(|day| day.work_date == date && is_legal_holiday(day))
+    };
     let mut results = Vec::with_capacity(ordered.len());
     let mut tally: Option<WeekTally<NaiveDate>> = None;
 
     for day in ordered {
-        let actual: i64 = day.intervals.iter().map(ActualWorkInterval::minutes).sum();
+        let shift = split_shift(
+            day.intervals
+                .iter()
+                .flat_map(|interval| split_at_midnights(*interval))
+                .map(|(date, minutes)| ShiftSegment {
+                    minutes,
+                    on_legal_holiday: is_legal_holiday_on(date),
+                }),
+            day.rules.statutory_daily_minutes,
+        );
         let (buckets, next_tally) = classify_day(
             DayMinutes {
                 week: week_start_date(day.work_date, day.rules.week_start_weekday),
-                treatment: day_treatment(day),
-                actual,
+                treatment: match day.schedule_type {
+                    ScheduleType::Flex => DayTreatment::Flex,
+                    ScheduleType::Fixed => DayTreatment::Regular,
+                },
+                shift,
                 expected: day.expected_work_minutes,
-                statutory_daily: day.rules.statutory_daily_minutes,
                 statutory_weekly: day.rules.statutory_weekly_minutes,
             },
             tally,
@@ -132,7 +155,7 @@ pub fn classify_days(days: &[ClassificationDayInput]) -> Vec<DailyClassification
         results.push(DailyClassification {
             work_date: day.work_date,
             schedule_type: day.schedule_type,
-            actual_minutes: actual,
+            actual_minutes: shift.legal_holiday + shift.ordinary,
             scheduled_minutes: buckets.scheduled,
             statutory_within_minutes: buckets.statutory_within,
             statutory_excess_minutes: buckets.statutory_excess,
@@ -182,20 +205,51 @@ pub fn classify_flex_period(
     }
 }
 
-fn day_treatment(day: &ClassificationDayInput) -> DayTreatment {
-    if is_legal_holiday(day) {
-        DayTreatment::LegalHoliday
-    } else if day.schedule_type == ScheduleType::Flex {
-        DayTreatment::Flex
-    } else {
-        DayTreatment::Regular
-    }
+/// 勤務が及ぶ指定曜日の日種別が入力に無く、法定休日労働かどうかを決められない勤務があるか。
+///
+/// 勤務日とみなして区分しないのは、休日割増の対象が集計から黙って漏れるため。
+pub fn reaches_unresolved_legal_holiday(days: &[ClassificationDayInput]) -> bool {
+    days.iter().any(|day| {
+        day.intervals
+            .iter()
+            .flat_map(|interval| split_at_midnights(*interval))
+            .any(|(date, minutes)| {
+                minutes > 0
+                    && is_weekday(date, day.rules.legal_holiday_weekday)
+                    && !days.iter().any(|resolved| resolved.work_date == date)
+            })
+    })
+}
+
+/// 実労働区間を暦日ごとに分け、暦日と分数を時系列で返す。
+///
+/// 断片ごとに時刻の差を取らない。分未満の切り捨てが重なり、合計が区間の分数と一致しなくなるため、
+/// 区間の分数を 0:00 までの分数で順に割り当てる。
+fn split_at_midnights(interval: ActualWorkInterval) -> impl Iterator<Item = (NaiveDate, i64)> {
+    let first_date = interval.start.date();
+    let until_midnight = first_date.succ_opt().map_or(MINUTES_PER_DAY, |next_date| {
+        (next_date.and_time(NaiveTime::MIN) - interval.start).num_minutes()
+    });
+    let capacities = iter::once(until_midnight).chain(iter::repeat(MINUTES_PER_DAY));
+    first_date.iter_days().zip(capacities).scan(
+        interval.minutes(),
+        |remaining, (date, capacity)| {
+            if *remaining == 0 {
+                return None;
+            }
+            let minutes = capacity.min(*remaining);
+            *remaining -= minutes;
+            Some((date, minutes))
+        },
+    )
+}
+
+fn is_weekday(date: NaiveDate, iso_weekday: u8) -> bool {
+    date.weekday().number_from_monday() == u32::from(iso_weekday)
 }
 
 fn is_legal_holiday(day: &ClassificationDayInput) -> bool {
-    u8::try_from(day.work_date.weekday().number_from_monday())
-        .map(|weekday| weekday == day.rules.legal_holiday_weekday)
-        .unwrap_or(false)
+    is_weekday(day.work_date, day.rules.legal_holiday_weekday)
         && matches!(
             day.day_kind,
             ResolvedDayKind::ScheduledNonWorkingDay | ResolvedDayKind::PublicHoliday
