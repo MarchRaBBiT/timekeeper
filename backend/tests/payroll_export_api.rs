@@ -300,3 +300,83 @@ async fn close_appends_snapshot_reopen_blocks_and_reclose_increments_revision() 
     .expect("revisions");
     assert_eq!(revisions, vec![1, 2]);
 }
+
+#[tokio::test]
+async fn closing_counts_a_month_end_shift_into_the_next_legal_holiday() {
+    let _guard = support::integration_guard().await;
+    let pool = support::test_pool().await;
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("run migrations");
+    let admin = support::seed_user(&pool, UserRole::Manager, true).await;
+    let employee = support::seed_user(&pool, UserRole::Employee, false).await;
+    let (schedule_id, version_id) =
+        support::seed_work_schedule_for_user(&pool, employee.id, "non_working").await;
+    // 10/31 は土曜の勤務日、11/1 は日曜の法定休日。
+    let saturday = NaiveDate::from_ymd_opt(2026, 10, 31).expect("date");
+    let sunday = NaiveDate::from_ymd_opt(2026, 11, 1).expect("date");
+    for (work_date, day_kind, expected_minutes) in [
+        (saturday, "scheduled_workday", 480),
+        (sunday, "scheduled_non_working_day", 0),
+    ] {
+        sqlx::query(
+            "INSERT INTO resolved_workdays
+             (id,user_id,work_date,work_schedule_id,work_schedule_version_id,source,source_id,
+              day_kind,timezone,workday_boundary,expected_work_minutes,resolved_at)
+             VALUES ($1,$2,$3,$4,$5,'user',$6,$7,'Asia/Tokyo','05:00',$8,NOW())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(employee.id.to_string())
+        .bind(work_date)
+        .bind(schedule_id)
+        .bind(version_id)
+        .bind(Uuid::new_v4())
+        .bind(day_kind)
+        .bind(expected_minutes)
+        .execute(&pool)
+        .await
+        .expect("resolved day");
+    }
+    support::seed_attendance(
+        &pool,
+        employee.id,
+        saturday,
+        saturday.and_hms_opt(22, 0, 0),
+        sunday.and_hms_opt(6, 0, 0),
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO monthly_closing_workflows
+         (id,user_id,year,month,status,self_confirmed_by,self_confirmed_at,
+          approved_by,approved_at)
+         VALUES ($1,$2,2026,10,'approved',$2,NOW(),$3,NOW())",
+    )
+    .bind(Uuid::new_v4())
+    .bind(employee.id.to_string())
+    .bind(admin.id.to_string())
+    .execute(&pool)
+    .await
+    .expect("approved workflow");
+
+    close_monthly_closing_workflow(
+        &pool,
+        &employee.id.to_string(),
+        2026,
+        10,
+        &admin.id.to_string(),
+        None,
+    )
+    .await
+    .expect("close");
+
+    let frozen: (i64, i64, i64) = sqlx::query_as(
+        "SELECT worked_minutes, scheduled_minutes, legal_holiday_minutes
+         FROM payroll_export_snapshots WHERE user_id = $1 AND year = 2026 AND month = 10",
+    )
+    .bind(employee.id.to_string())
+    .fetch_one(&pool)
+    .await
+    .expect("frozen values");
+    assert_eq!(frozen, (480, 120, 360));
+}

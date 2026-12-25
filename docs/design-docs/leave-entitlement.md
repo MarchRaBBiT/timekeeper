@@ -2,7 +2,7 @@
 
 **Status:** Implemented through T-04 / T-05 / T-11 / T-13。付与・残高参照、消化引当、半休・時間単位・種別マスタ、代休台帳を実装済み。比例付与と出勤率8割判定は follow-up。
 
-**Updated:** 2026-12-25（基準日・時効・取得義務の期間の数え方と、時間単位年休の単位を法令に合わせて変更。実装は未追随で、[tech-debt-tracker #17](../exec-plans/tech-debt-tracker.md) で扱う）
+**Updated:** 2026-12-25（基準日・時効・取得義務の期間の数え方と、時間単位年休の単位を法令に合わせて変更。残る差分は [tech-debt-tracker #17](../exec-plans/tech-debt-tracker.md) で扱う）
 
 **Scope:** 年次有給休暇（`LeaveType::Annual`）の付与、残高台帳、消化引当、時効、年5日取得義務の追跡を「台帳（ledger）」として成立させる設計を確定する。
 

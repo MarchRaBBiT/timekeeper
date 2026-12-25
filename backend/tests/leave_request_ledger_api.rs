@@ -488,6 +488,52 @@ async fn annual_hour_leave_rejects_durations_that_are_not_whole_hours() {
 }
 
 #[tokio::test]
+async fn hour_leave_cannot_become_annual_unless_it_is_whole_hours() {
+    let _guard = integration_guard().await;
+    let pool = test_pool().await;
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("migrate");
+    sqlx::query(
+        "INSERT INTO leave_types (code, name, is_paid, balance_tracked, allowed_units)
+         VALUES ('checkup_hour', 'Checkup hour', TRUE, FALSE, ARRAY['hour'])",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed custom type");
+    let employee = seed_user(&pool, UserRole::Employee, false).await;
+    seed_annual_balance(&pool, &employee, 5).await;
+    let (status, body) = request_json(
+        router(pool.clone(), employee.clone()),
+        "POST",
+        "/api/requests/leave",
+        Some(json!({
+            "leave_type": "checkup_hour",
+            "start_date": "2026-07-10",
+            "end_date": "2026-07-10",
+            "acquisition_unit": "hour",
+            "start_time": "10:00:00",
+            "end_time": "11:30:00"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let request_id = body["id"].as_str().expect("request id");
+
+    let (status, body) = request_json(
+        router(pool, employee),
+        "PUT",
+        &format!("/api/requests/{request_id}"),
+        Some(json!({ "leave_type": "annual" })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("whole hours"), "{body}");
+}
+
+#[tokio::test]
 async fn annual_half_leave_approval_consumes_half_and_credits_half_day() {
     let _guard = integration_guard().await;
     let pool = test_pool().await;

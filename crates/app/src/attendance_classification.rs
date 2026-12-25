@@ -9,8 +9,9 @@ use async_trait::async_trait;
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
 use thiserror::Error;
 use timekeeper_domain::attendance_classification::{
-    build_actual_intervals, classify_days, classify_flex_period, statutory_period_frame_minutes,
-    week_start_date, ActualWorkInterval, ClassificationDayInput, WorkRuleParameters,
+    build_actual_intervals, classify_days, classify_flex_period, reaches_unresolved_legal_holiday,
+    statutory_period_frame_minutes, week_start_date, ActualWorkInterval, ClassificationDayInput,
+    DailyClassification, WorkRuleParameters,
 };
 
 use crate::work_schedules::{ResolvedDayKind, ResolvedWorkday, ScheduleType};
@@ -149,7 +150,8 @@ pub struct FlexPeriodResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MonthlyClassification {
     Calculated(CalculatedClassification),
-    /// 未 resolve の日に正の実労働分がある（予定情報なしでは区分できない）。
+    /// 未 resolve の日に正の実労働分があるか、勤務が未 resolve の指定曜日へ及んでいる
+    /// （予定情報なしでは区分できない）。
     UnresolvedDays,
     /// 計算窓に就業規則マスタの有効行が無い期間が含まれる。
     WorkRuleNotConfigured,
@@ -216,13 +218,16 @@ where
             return Ok(MonthlyClassification::WorkRuleNotConfigured);
         }
 
+        // 0:00 をまたぐ勤務の休日判定（Decision 6）には、翌日の日種別が要る。
+        let resolved_to = window_to + Duration::days(1);
+
         self.materializer
-            .materialize(&query.user_id, window_from, window_to)
+            .materialize(&query.user_id, window_from, resolved_to)
             .await?;
 
         let resolved = self
             .repository
-            .list_resolved_in_range(&query.user_id, window_from, window_to)
+            .list_resolved_in_range(&query.user_id, window_from, resolved_to)
             .await?;
         let actuals = self
             .repository
@@ -251,36 +256,21 @@ where
             let Some(parameters) = params_at(&rules, *work_date) else {
                 return Ok(MonthlyClassification::WorkRuleNotConfigured);
             };
-            let mut intervals: Vec<ActualWorkInterval> = Vec::new();
-            let mut in_progress = false;
-            if let Some(day_actuals) = actuals_by_date.get(work_date) {
-                for actual in day_actuals {
-                    let breaks: Vec<(NaiveDateTime, Option<NaiveDateTime>)> = actual
-                        .breaks
-                        .iter()
-                        .map(|b| (b.break_start_time, b.break_end_time))
-                        .collect();
-                    intervals.extend(build_actual_intervals(
-                        actual.clock_in_time,
-                        actual.clock_out_time,
-                        &breaks,
-                    ));
-                    if actual.clock_in_time.is_some() && actual.clock_out_time.is_none() {
-                        in_progress = true;
-                    }
-                }
-            }
-            if in_progress {
+            let day_actuals = actuals_by_date
+                .get(work_date)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            if day_actuals
+                .iter()
+                .any(|actual| actual.clock_in_time.is_some() && actual.clock_out_time.is_none())
+            {
                 in_progress_dates.insert(*work_date);
             }
-            inputs.push(ClassificationDayInput {
-                work_date: *work_date,
-                day_kind: workday.day_kind,
-                schedule_type: workday.schedule_type,
-                expected_work_minutes: i64::from(workday.expected_work_minutes),
-                intervals,
-                rules: parameters,
-            });
+            inputs.push(day_input(workday, day_actuals, parameters));
+        }
+
+        if reaches_unresolved_legal_holiday(&inputs) {
+            return Ok(MonthlyClassification::UnresolvedDays);
         }
 
         let classified = classify_days(&inputs);
@@ -429,21 +419,64 @@ fn group_actuals_by_date(actuals: Vec<DayActuals>) -> HashMap<NaiveDate, Vec<Day
     grouped
 }
 
+/// resolve 済みの日だけを区分する。就業規則が未設定の日があれば `None`。
+///
+/// 月次区分のように未 resolve の勤務で全体を計算不可にしないのは、何か月分もの集計が
+/// 1 日の欠落で止まり、上限超過を見逃すため。
+pub fn classify_resolved_days(
+    resolved: &[ResolvedWorkday],
+    actuals: Vec<DayActuals>,
+    rules: &[WorkRuleRow],
+) -> Option<Vec<DailyClassification>> {
+    let actuals_by_date = group_actuals_by_date(actuals);
+    let inputs = resolved
+        .iter()
+        .map(|workday| {
+            let day_actuals = actuals_by_date
+                .get(&workday.work_date)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            params_at(rules, workday.work_date)
+                .map(|parameters| day_input(workday, day_actuals, parameters))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(classify_days(&inputs))
+}
+
+fn day_input(
+    workday: &ResolvedWorkday,
+    day_actuals: &[DayActuals],
+    rules: WorkRuleParameters,
+) -> ClassificationDayInput {
+    ClassificationDayInput {
+        work_date: workday.work_date,
+        day_kind: workday.day_kind,
+        schedule_type: workday.schedule_type,
+        expected_work_minutes: i64::from(workday.expected_work_minutes),
+        intervals: actual_intervals(day_actuals),
+        rules,
+    }
+}
+
 fn total_minutes(day_actuals: &[DayActuals]) -> i64 {
+    actual_intervals(day_actuals)
+        .iter()
+        .map(ActualWorkInterval::minutes)
+        .sum()
+}
+
+fn actual_intervals(day_actuals: &[DayActuals]) -> Vec<ActualWorkInterval> {
     day_actuals
         .iter()
-        .map(|actual| {
+        .flat_map(|actual| {
             let breaks: Vec<(NaiveDateTime, Option<NaiveDateTime>)> = actual
                 .breaks
                 .iter()
                 .map(|b| (b.break_start_time, b.break_end_time))
                 .collect();
             build_actual_intervals(actual.clock_in_time, actual.clock_out_time, &breaks)
-                .iter()
-                .map(ActualWorkInterval::minutes)
-                .sum::<i64>()
         })
-        .sum()
+        .collect()
 }
 
 fn last_day_of_month(month_start: NaiveDate) -> Result<NaiveDate, MonthlyClassificationError> {

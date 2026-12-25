@@ -5,8 +5,6 @@
 //! ロットは 2 件まで、付与ルールは 3 行まで、分・日数は 16 bit に収まる範囲の有界検証とする。
 //! 基準日・時効・取得義務の期間は、docs/design-docs/leave-entitlement.md の「法定期間の数え方」に従う。
 
-use chrono::Datelike;
-
 use super::*;
 
 const LOT_IDS: [&str; 2] = ["a", "b"];
@@ -231,7 +229,7 @@ fn obligation_status_follows_what_is_still_achievable() {
 fn obligation_window_lasts_one_full_year_from_the_base_date() {
     let (base, taken_on) = (any_calendar_date(), any_calendar_date());
 
-    let window_end = add_months(base, 12).unwrap();
+    let window_end = day_after_period(base, 12).unwrap();
 
     assert_eq!(taken_on < window_end, !period_has_ended(base, 12, taken_on));
     kani::cover!(taken_on == window_end);

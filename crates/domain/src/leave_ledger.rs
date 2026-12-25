@@ -10,7 +10,7 @@
 //! 法定値（付与日数・時効月数・義務日数）はここに持たず、呼び出し側が
 //! マスタから渡す（共通作業規約 8）。
 
-use chrono::{Months, NaiveDate};
+use chrono::{Datelike, Months, NaiveDate};
 
 use arithmetic::split_fifo;
 
@@ -291,26 +291,32 @@ pub fn select_grant_rule(rules: &[LeaveGrantRule], tenure_months: i64) -> Option
         .max_by_key(|rule| rule.tenure_months)
 }
 
-/// `base_date` が入社日起算の付与基準日（入社 + 6 ヶ月、以後 1 年ごと）に一致するなら
-/// その時点の勤続月数を返す。月末入社は暦月加算（月末クランプ）で決定的に扱う。
+/// 入社日から最初の付与基準日までの月数。
+const FIRST_GRANT_MONTHS: u32 = 6;
+
+/// `base_date` が付与基準日（入社から 6 か月、以後は最初の基準日から 1 年ごと）に一致するなら
+/// その時点の勤続月数を返す。
+///
+/// 2 回目以降を入社日から数えない。最初の基準日が 3 月 1 日へ送られた場合に、うるう年だけ
+/// 2 月 29 日へ戻り、基準日が 1 日早まるため。
 pub fn scheduled_grant_tenure_months(hire_date: NaiveDate, base_date: NaiveDate) -> Option<i64> {
-    let mut months: u32 = 6;
+    let first_base_date = day_after_period(hire_date, FIRST_GRANT_MONTHS)?;
+    let mut elapsed_months: u32 = 0;
     loop {
-        let candidate = hire_date.checked_add_months(Months::new(months))?;
+        let candidate = day_after_period(first_base_date, elapsed_months)?;
         if candidate == base_date {
-            return Some(i64::from(months));
+            return Some(i64::from(FIRST_GRANT_MONTHS + elapsed_months));
         }
         if candidate > base_date {
             return None;
         }
-        months = months.checked_add(12)?;
+        elapsed_months = elapsed_months.checked_add(12)?;
     }
 }
 
-/// 付与日と時効月数から時効日を算出する（月末クランプ）。
+/// 付与日と時効月数から、使えなくなる最初の日を算出する。
 pub fn grant_expiry_date(granted_at: NaiveDate, expiry_months: i64) -> Option<NaiveDate> {
-    let months = u32::try_from(expiry_months).ok()?;
-    granted_at.checked_add_months(Months::new(months))
+    day_after_period(granted_at, u32::try_from(expiry_months).ok()?)
 }
 
 /// 年5日取得義務のルール（マスタ由来）。
@@ -377,7 +383,10 @@ pub fn annual_obligations(
         {
             continue;
         }
-        let Some(window_end) = add_months(base, rule.window_months) else {
+        let Some(window_end) = u32::try_from(rule.window_months)
+            .ok()
+            .and_then(|months| day_after_period(base, months))
+        else {
             continue;
         };
         let taken_minutes: i64 = events
@@ -438,7 +447,15 @@ fn obligation_status(
     ObligationStatus::Ok
 }
 
-fn add_months(date: NaiveDate, months: i64) -> Option<NaiveDate> {
-    let months = u32::try_from(months).ok()?;
-    date.checked_add_months(Months::new(months))
+/// `first_day` から数えて `months` か月の期間が満了した翌日（民法 143 条 2 項）。
+///
+/// chrono の月加算だけで済ませない。応当日が無い月では末日へ丸めるため、末日に満了するはずの
+/// 期間が 1 日早く終わる。
+fn day_after_period(first_day: NaiveDate, months: u32) -> Option<NaiveDate> {
+    let clamped = first_day.checked_add_months(Months::new(months))?;
+    if clamped.day() == first_day.day() {
+        Some(clamped)
+    } else {
+        clamped.succ_opt()
+    }
 }

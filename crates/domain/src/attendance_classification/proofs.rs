@@ -1,8 +1,8 @@
 //! 勤怠区分の Kani 証明。実行は `cargo kani -p timekeeper-domain`。
 //!
 //! 期待値は実装の式を写さず、整数分の仕様として書く。
-//! 1 勤務・1 区間（翌日末まで）に限った有界検証で、時刻は分単位とする。複数日の週次累積、休憩の控除、
-//! 深夜帯は chrono を含めると求解が終わらないため、`arithmetic/proofs.rs` で整数として扱う。
+//! 1 勤務・1 区間（翌日末まで）に限った有界検証で、時刻は分単位とする。複数日の週次累積、
+//! 法定休日をはさむ日次の通算、休憩の控除、深夜帯は chrono を含めると求解が終わらないため、`arithmetic/proofs.rs` で整数として扱う。
 
 use super::*;
 
@@ -172,84 +172,28 @@ fn day_kind_and_schedule_type_select_the_bucket() {
     }
 }
 
-/// 当日 0:00 からの分数で表した、翌日末までの勤務。
-fn any_shift() -> (i64, i64) {
+/// 翌日へ続く勤務は、0:00 までが当日、0:00 以降が翌日の分になる。
+#[kani::proof]
+#[kani::unwind(4)]
+fn work_is_divided_between_days_at_midnight() {
     let (start, end) = (any_in(0, DAY - 1), any_in(0, 2 * DAY - 1));
-    kani::assume(start <= end);
-    (start, end)
-}
-
-/// 所定が無い固定勤務の日。flex と所定内の区分は、この分割の影響を受けないため固定する。
-fn shift_on(
-    work_date: NaiveDate,
-    (start, end): (i64, i64),
-    day_kind: ResolvedDayKind,
-) -> ClassificationDayInput {
-    let end_date = if end < DAY {
-        work_date
+    kani::assume(start < end);
+    let (end_date, end_minute) = if end < DAY {
+        (date(11), end)
     } else {
-        work_date.succ_opt().unwrap()
-    };
-    ClassificationDayInput {
-        day_kind,
-        intervals: vec![ActualWorkInterval {
-            start: work_date.and_time(time(start)),
-            end: end_date.and_time(time(if end < DAY { end } else { end - DAY })),
-        }],
-        ..day(work_date, 0, 0, rules(480, 7 * DAY))
-    }
-}
-
-/// 法定休日に始まった勤務は、24 時までが休日労働になる。
-/// 翌日の分は、勤務の開始から通算 8 時間を超えた部分だけが法定外になる。
-#[kani::proof]
-#[kani::unwind(4)]
-#[kani::solver(kissat)]
-fn legal_holiday_work_ends_at_midnight() {
-    let (start, end) = any_shift();
-    // 2026-07-12 は指定曜日の日曜。
-    let input = shift_on(
-        date(12),
-        (start, end),
-        ResolvedDayKind::ScheduledNonWorkingDay,
-    );
-
-    let result = classify_days(&[input])[0];
-
-    let after_midnight = (end - DAY).max(0);
-    let over_eight_hours = (end - start - 480).max(0);
-    assert_eq!(result.legal_holiday_minutes, end.min(DAY) - start);
-    assert_eq!(
-        result.statutory_excess_minutes,
-        after_midnight.min(over_eight_hours)
-    );
-    assert_partition(&result);
-    kani::cover!(after_midnight > over_eight_hours && over_eight_hours > 0);
-}
-
-/// 前日から続く勤務は、法定休日の 0 時以降が休日労働になる。
-#[kani::proof]
-#[kani::unwind(4)]
-#[kani::solver(kissat)]
-fn work_continuing_into_a_legal_holiday_counts_from_midnight() {
-    let (start, end) = any_shift();
-    // 2026-07-11 は土曜。日曜には打刻が無く、日種別だけがある。
-    let saturday = shift_on(date(11), (start, end), ResolvedDayKind::ScheduledWorkday);
-    let sunday = ClassificationDayInput {
-        day_kind: ResolvedDayKind::ScheduledNonWorkingDay,
-        intervals: Vec::new(),
-        ..day(date(12), 0, 0, rules(480, 7 * DAY))
+        (date(12), end - DAY)
     };
 
-    let result = classify_days(&[saturday, sunday])[0];
+    let mut segments = split_at_midnights(ActualWorkInterval {
+        start: date(11).and_time(time(start)),
+        end: end_date.and_time(time(end_minute)),
+    });
 
-    assert_eq!(result.legal_holiday_minutes, (end - DAY).max(0));
-    assert_eq!(
-        result.statutory_excess_minutes,
-        (end.min(DAY) - start - 480).max(0)
-    );
-    assert_partition(&result);
-    kani::cover!(result.legal_holiday_minutes > 0 && result.statutory_excess_minutes > 0);
+    assert_eq!(segments.next(), Some((date(11), end.min(DAY) - start)));
+    let after_midnight = (end > DAY).then(|| (date(12), end - DAY));
+    assert_eq!(segments.next(), after_midnight);
+    assert_eq!(segments.next(), None);
+    kani::cover!(after_midnight.is_some());
 }
 
 #[kani::proof]

@@ -105,33 +105,66 @@ fn same_day_band_repeats_daily_and_an_empty_band_counts_nothing() {
 // --- daily / weekly buckets ------------------------------------------------------
 
 fn any_treatment() -> DayTreatment {
-    match kani::any::<u8>() % 3 {
-        0 => DayTreatment::LegalHoliday,
-        1 => DayTreatment::Flex,
-        _ => DayTreatment::Regular,
+    if kani::any() {
+        DayTreatment::Flex
+    } else {
+        DayTreatment::Regular
     }
 }
 
-fn any_day(statutory_daily: i64, statutory_weekly: i64) -> DayMinutes<u8> {
-    let treatment = any_treatment();
-    let actual = any_in(0, 2 * DAY);
-    // 法定休日労働は暦日の 24 時までなので、全量が休日労働になるのは 1 日分まで。
-    // 0 時をまたぐ勤務の切り分けは `attendance_classification/proofs.rs` で確認する。
-    kani::assume(treatment != DayTreatment::LegalHoliday || actual <= DAY);
+fn any_shift() -> ShiftMinutes {
+    let shift = ShiftMinutes {
+        legal_holiday: any_in(0, 2 * DAY),
+        ordinary: any_in(0, 2 * DAY),
+        within_daily_limit: any_in(0, DAY),
+    };
+    kani::assume(shift.within_daily_limit <= shift.ordinary);
+    shift
+}
+
+/// 法定休日をはさむ勤務でも、日次の 8 時間は勤務の開始から通算する。
+#[kani::proof]
+#[kani::unwind(4)]
+fn the_daily_limit_runs_through_a_legal_holiday() {
+    let (before, holiday, after) = (any_in(0, DAY), any_in(0, DAY), any_in(0, DAY));
+    let limit = any_in(-1, DAY);
+    let segment = |minutes, on_legal_holiday| ShiftSegment {
+        minutes,
+        on_legal_holiday,
+    };
+
+    let shift = split_shift(
+        [
+            segment(before, false),
+            segment(holiday, true),
+            segment(after, false),
+        ],
+        limit,
+    );
+
+    let over = |minutes: i64| (minutes - limit.max(0)).max(0);
+    assert_eq!(shift.legal_holiday, holiday);
+    assert_eq!(shift.ordinary, before + after);
+    assert_eq!(
+        shift.ordinary - shift.within_daily_limit,
+        over(before) + over(before + holiday + after).min(after)
+    );
+}
+
+fn any_day(statutory_weekly: i64) -> DayMinutes<u8> {
     DayMinutes {
         week: kani::any(),
-        treatment,
-        actual,
+        treatment: any_treatment(),
+        shift: any_shift(),
         expected: any_in(-1, DAY),
-        statutory_daily,
         statutory_weekly,
     }
 }
 
 fn countable(day: &DayMinutes<u8>) -> i64 {
     match day.treatment {
-        DayTreatment::Regular => day.actual.min(day.statutory_daily),
-        DayTreatment::LegalHoliday | DayTreatment::Flex => 0,
+        DayTreatment::Regular => day.shift.within_daily_limit,
+        DayTreatment::Flex => 0,
     }
 }
 
@@ -143,15 +176,14 @@ fn assert_partition(day: &DayMinutes<u8>, buckets: &Buckets) {
         legal_holiday,
     } = *buckets;
     assert!(scheduled >= 0 && statutory_within >= 0 && statutory_excess >= 0);
+    assert_eq!(legal_holiday, day.shift.legal_holiday);
     match day.treatment {
-        DayTreatment::LegalHoliday => {
-            assert_eq!(legal_holiday, day.actual);
-            assert_eq!(scheduled + statutory_within + statutory_excess, 0);
-        }
-        DayTreatment::Flex => assert_eq!(*buckets, Buckets::default()),
+        DayTreatment::Flex => assert_eq!(scheduled + statutory_within + statutory_excess, 0),
         DayTreatment::Regular => {
-            assert_eq!(legal_holiday, 0);
-            assert_eq!(scheduled + statutory_within + statutory_excess, day.actual);
+            assert_eq!(
+                scheduled + statutory_within + statutory_excess,
+                day.shift.ordinary
+            );
             assert!(scheduled <= day.expected.max(0));
             // 法定内残業は、所定を満たした後にだけ発生する。
             assert!(statutory_within == 0 || scheduled == day.expected.max(0));
@@ -163,7 +195,7 @@ fn assert_partition(day: &DayMinutes<u8>, buckets: &Buckets) {
 /// 週の途中で上限が下がり、累積が既に上限を超えている場合は据え置く。
 #[kani::proof]
 fn weekly_tally_is_the_capped_sum_of_daily_countable_minutes() {
-    let day = any_day(any_in(0, DAY), any_in(0, WEEK));
+    let day = any_day(any_in(0, WEEK));
     let previous = WeekTally {
         week: kani::any(),
         counted: any_in(0, WEEK),
@@ -193,7 +225,7 @@ fn weekly_tally_is_the_capped_sum_of_daily_countable_minutes() {
 /// 帰納の起点。週の最初の日は累積 0 から始まる。
 #[kani::proof]
 fn first_day_starts_from_an_empty_tally() {
-    let day = any_day(any_in(0, DAY), any_in(0, WEEK));
+    let day = any_day(any_in(0, WEEK));
 
     let (buckets, next) = classify_day(day, None);
 

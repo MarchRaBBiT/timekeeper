@@ -4,15 +4,14 @@ use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use serde::Deserialize;
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use timekeeper_contract::work_schedules::{
-    MonthlyClosingStatus, MonthlyClosingWorkflowResponse, OvertimeMonitorResponse,
-    OvertimeMonitorSettingsRequest, OvertimeMonitorSettingsResponse, OvertimeMonitorStatus,
-    OvertimeMonitorUserResponse, WorkScheduleAnomalyKind, WorkScheduleAnomalyResponse,
+    MonthlyClosingStatus, MonthlyClosingWorkflowResponse, OvertimeMonitorSettingsRequest,
+    OvertimeMonitorSettingsResponse, WorkScheduleAnomalyKind, WorkScheduleAnomalyResponse,
     WorkScheduleCalendarAttendanceResponse, WorkScheduleCalendarLeaveResponse,
 };
 use timekeeper_domain::{
     attendance_classification::{
-        build_actual_intervals, classify_days, week_start_date, ClassificationDayInput,
-        WorkRuleParameters,
+        build_actual_intervals, classify_days, reaches_unresolved_legal_holiday, week_start_date,
+        ClassificationDayInput, WorkRuleParameters,
     },
     work_schedules::{ResolvedDayKind, ScheduleType},
 };
@@ -109,12 +108,12 @@ struct ApprovedOvertimeRow {
 }
 
 #[derive(Debug, Clone, Copy, FromRow)]
-struct OvertimeMonitorSettingsRow {
-    fiscal_year_start_month: i16,
-    monthly_limit_minutes: i32,
-    yearly_limit_minutes: i32,
-    rolling_average_limit_minutes: i32,
-    warning_ratio_percent: i16,
+pub(super) struct OvertimeMonitorSettingsRow {
+    pub(super) fiscal_year_start_month: i16,
+    pub(super) monthly_limit_minutes: i32,
+    pub(super) yearly_limit_minutes: i32,
+    pub(super) rolling_average_limit_minutes: i32,
+    pub(super) warning_ratio_percent: i16,
     overtime_request_tolerance_minutes: i32,
     break_six_hour_threshold_minutes: i32,
     break_six_hour_minimum_minutes: i32,
@@ -499,7 +498,7 @@ async fn list_approved_overtime(
         .collect())
 }
 
-async fn find_overtime_monitor_settings(
+pub(super) async fn find_overtime_monitor_settings(
     pool: &PgPool,
     as_of: NaiveDate,
 ) -> RepositoryResult<OvertimeMonitorSettingsRow> {
@@ -898,144 +897,6 @@ async fn close_month_tx(
     Ok((from, to, locked_count))
 }
 
-pub async fn list_overtime_monitor(
-    pool: &PgPool,
-    user_ids: &[String],
-    year: i32,
-    month: u32,
-) -> RepositoryResult<OvertimeMonitorResponse> {
-    let month_start = NaiveDate::from_ymd_opt(year, month, 1).ok_or_else(|| {
-        WorkScheduleRepositoryError::CorruptData("invalid overtime monitor month".into())
-    })?;
-    let month_end = end_of_month(month_start)?;
-    let settings = find_overtime_monitor_settings(pool, month_end).await?;
-    let fiscal_start = fiscal_year_start(year, month, settings.fiscal_year_start_month)?;
-    let rolling_from = rolling_window_start(month_start, 6)?;
-    // The fiscal-year total is computed from this same fetch below, so the
-    // fetch window must start no later than the fiscal year start — otherwise
-    // months between fiscal_start and rolling_from (e.g. querying in month 12
-    // of a fiscal year that started in month 4) would be silently dropped from
-    // the fiscal-year total.
-    let fetch_from = fiscal_start.min(rolling_from);
-    // Aggregated to one row per (user, month) in SQL via GROUP BY, instead of
-    // transferring one row per attendance day and summing in Rust. For a
-    // 13-month fetch window across many users this avoids shipping and
-    // materializing daily rows the caller never needs individually.
-    let rows = sqlx::query_as::<_, (String, NaiveDate, i64)>(
-        "SELECT a.user_id, date_trunc('month', a.date)::date AS month_start,
-                SUM(
-                    GREATEST(
-                        ROUND(EXTRACT(EPOCH FROM (a.clock_out_time - a.clock_in_time)) / 60)::BIGINT
-                        - COALESCE(br.break_minutes, 0)
-                        - rw.expected_work_minutes,
-                        0
-                    )
-                )::BIGINT AS overtime_minutes
-         FROM attendance a
-         JOIN resolved_workdays rw ON rw.user_id = a.user_id AND rw.work_date = a.date
-         LEFT JOIN (
-             SELECT attendance_id,
-                    ROUND(SUM(EXTRACT(EPOCH FROM (break_end_time - break_start_time)) / 60))::BIGINT
-                        AS break_minutes
-             FROM break_records
-             WHERE break_end_time IS NOT NULL
-             GROUP BY attendance_id
-         ) br ON br.attendance_id = a.id
-         WHERE a.user_id = ANY($1)
-           AND a.date BETWEEN $2 AND $3
-           AND a.clock_in_time IS NOT NULL
-           AND a.clock_out_time IS NOT NULL
-           AND rw.schedule_type = 'fixed'
-         GROUP BY a.user_id, date_trunc('month', a.date)",
-    )
-    .bind(user_ids)
-    .bind(fetch_from)
-    .bind(month_end)
-    .fetch_all(pool)
-    .await?;
-
-    // Grouped by user first so that computing each user's fiscal/rolling
-    // totals below only scans that user's own (small, bounded by the
-    // fetch window's ~13 months) entries, instead of re-scanning every
-    // user's rows for every user (which made the previous shape O(U^2*M)).
-    let mut by_user: HashMap<String, HashMap<(i32, u32), i64>> = HashMap::new();
-    for (user_id, month_start_date, minutes) in rows {
-        by_user
-            .entry(user_id)
-            .or_default()
-            .insert((month_start_date.year(), month_start_date.month()), minutes);
-    }
-
-    let mut items = Vec::new();
-    for user_id in user_ids {
-        let user_months = by_user.get(user_id);
-        let month_minutes = user_months
-            .and_then(|months| months.get(&(year, month)))
-            .copied()
-            .unwrap_or(0);
-        let fiscal_minutes: i64 = user_months
-            .map(|months| {
-                months
-                    .iter()
-                    .filter(|((row_year, row_month), _)| {
-                        month_start_for(*row_year, *row_month)
-                            .is_some_and(|date| date >= fiscal_start && date <= month_start)
-                    })
-                    .map(|(_, value)| *value)
-                    .sum()
-            })
-            .unwrap_or(0);
-        let rolling_months = months_between_inclusive(rolling_from, month_start)?;
-        let rolling_minutes: i64 = user_months
-            .map(|months| {
-                months
-                    .iter()
-                    .filter(|((row_year, row_month), _)| {
-                        month_start_for(*row_year, *row_month)
-                            .is_some_and(|date| date >= rolling_from && date <= month_start)
-                    })
-                    .map(|(_, value)| *value)
-                    .sum()
-            })
-            .unwrap_or(0);
-        let rolling_average = if rolling_months == 0 {
-            0
-        } else {
-            rolling_minutes / rolling_months
-        };
-        items.push(OvertimeMonitorUserResponse {
-            user_id: user_id.clone(),
-            month_statutory_excess_minutes: month_minutes,
-            fiscal_year_statutory_excess_minutes: fiscal_minutes,
-            rolling_average_statutory_excess_minutes: rolling_average,
-            monthly_status: threshold_status(
-                month_minutes,
-                i64::from(settings.monthly_limit_minutes),
-                settings.warning_ratio_percent,
-            ),
-            yearly_status: threshold_status(
-                fiscal_minutes,
-                i64::from(settings.yearly_limit_minutes),
-                settings.warning_ratio_percent,
-            ),
-            rolling_average_status: threshold_status(
-                rolling_average,
-                i64::from(settings.rolling_average_limit_minutes),
-                settings.warning_ratio_percent,
-            ),
-        });
-    }
-    items.sort_by(|left, right| left.user_id.cmp(&right.user_id));
-    Ok(OvertimeMonitorResponse {
-        year,
-        month,
-        fiscal_year_start_month: u32::try_from(settings.fiscal_year_start_month).map_err(|_| {
-            WorkScheduleRepositoryError::CorruptData("invalid fiscal year start month".into())
-        })?,
-        items,
-    })
-}
-
 pub async fn get_overtime_monitor_settings(
     pool: &PgPool,
     as_of: NaiveDate,
@@ -1348,7 +1209,8 @@ async fn payroll_classification_tx(
     )
     .bind(user_id)
     .bind(window_from)
-    .bind(window_to)
+    // 0:00 をまたぐ勤務の休日判定には、翌日の日種別が要る。
+    .bind(window_to + Duration::days(1))
     .fetch_all(&mut **transaction)
     .await?;
     let actuals = sqlx::query_as::<_, PayrollActualRow>(
@@ -1421,7 +1283,9 @@ async fn payroll_classification_tx(
             rules: params_at(row.work_date)?,
         });
     }
-    if actual_by_date.values().any(|items| !items.is_empty()) {
+    if actual_by_date.values().any(|items| !items.is_empty())
+        || reaches_unresolved_legal_holiday(&inputs)
+    {
         return Err(WorkScheduleRepositoryError::CorruptData(
             "worked day is not resolved for payroll classification".into(),
         ));
@@ -1558,7 +1422,7 @@ fn dates_inclusive(from: NaiveDate, to: NaiveDate) -> RepositoryResult<Vec<Naive
     Ok(dates)
 }
 
-fn end_of_month(first_day: NaiveDate) -> RepositoryResult<NaiveDate> {
+pub(super) fn end_of_month(first_day: NaiveDate) -> RepositoryResult<NaiveDate> {
     let (next_year, next_month) = if first_day.month() == 12 {
         (first_day.year() + 1, 1)
     } else {
@@ -1598,68 +1462,6 @@ fn anomaly_rank(kind: WorkScheduleAnomalyKind) -> u8 {
         WorkScheduleAnomalyKind::InsufficientBreak => 10,
         WorkScheduleAnomalyKind::InsufficientRest => 11,
     }
-}
-
-fn threshold_status(value: i64, limit: i64, warning_ratio_percent: i16) -> OvertimeMonitorStatus {
-    if value >= limit {
-        return OvertimeMonitorStatus::Exceeded;
-    }
-    let warning_at = limit.saturating_mul(i64::from(warning_ratio_percent)) / 100;
-    if value >= warning_at {
-        OvertimeMonitorStatus::Warning
-    } else {
-        OvertimeMonitorStatus::Ok
-    }
-}
-
-fn fiscal_year_start(
-    year: i32,
-    month: u32,
-    fiscal_start_month: i16,
-) -> RepositoryResult<NaiveDate> {
-    let fiscal_month = u32::try_from(fiscal_start_month).map_err(|_| {
-        WorkScheduleRepositoryError::CorruptData("invalid fiscal year start month".into())
-    })?;
-    let fiscal_year = if month < fiscal_month { year - 1 } else { year };
-    NaiveDate::from_ymd_opt(fiscal_year, fiscal_month, 1).ok_or_else(|| {
-        WorkScheduleRepositoryError::CorruptData("invalid fiscal year start month".into())
-    })
-}
-
-fn rolling_window_start(month_start: NaiveDate, months: u32) -> RepositoryResult<NaiveDate> {
-    let mut year = month_start.year();
-    let mut month = i32::try_from(month_start.month())
-        .map_err(|_| WorkScheduleRepositoryError::CorruptData("invalid month".into()))?;
-    for _ in 1..months {
-        month -= 1;
-        if month == 0 {
-            month = 12;
-            year -= 1;
-        }
-    }
-    NaiveDate::from_ymd_opt(
-        year,
-        u32::try_from(month)
-            .map_err(|_| WorkScheduleRepositoryError::CorruptData("invalid month".into()))?,
-        1,
-    )
-    .ok_or_else(|| WorkScheduleRepositoryError::CorruptData("invalid rolling window".into()))
-}
-
-fn month_start_for(year: i32, month: u32) -> Option<NaiveDate> {
-    NaiveDate::from_ymd_opt(year, month, 1)
-}
-
-fn months_between_inclusive(from: NaiveDate, to: NaiveDate) -> RepositoryResult<i64> {
-    if from > to {
-        return Err(WorkScheduleRepositoryError::CorruptData(
-            "invalid rolling window".into(),
-        ));
-    }
-    Ok(
-        i64::from(to.year() - from.year()) * 12 + i64::from(to.month()) - i64::from(from.month())
-            + 1,
-    )
 }
 
 fn overtime_settings_response(

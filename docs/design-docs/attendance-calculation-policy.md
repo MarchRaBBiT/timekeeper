@@ -1,7 +1,7 @@
 # 勤怠計算ポリシー設計（所定内外・深夜・休日・丸め）
 
 **Status:** Implemented — T-03 日次労働時間区分 read-model と後続の監視・給与連携まで実装済み（`b39ed35`、`ee1a5ba`、`fc1414e`）。本書は計算規則の source of truth
-**Updated:** 2026-12-25（法定休日労働の範囲を暦日に変更。実装は未追随で、[tech-debt-tracker #17](../exec-plans/tech-debt-tracker.md) で扱う）
+**Updated:** 2026-12-25（法定休日労働の範囲を暦日に変更。残る差分は [tech-debt-tracker #17](../exec-plans/tech-debt-tracker.md) で扱う）
 **Scope:** 実労働時間を割増賃金計算・36協定監視の入力となる法令区分へ分類する規則の確定
 **親タスク:** [attendance-domain-gap-tasks.md](../exec-plans/attendance-domain-gap-tasks.md) T-01（G1 設計）
 **関連:** [work-schedule-master.md](./work-schedule-master.md) Follow-up Designs 1 の具体化

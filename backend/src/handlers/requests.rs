@@ -31,7 +31,7 @@ use crate::{
     types::{LeaveRequestId, OvertimeRequestId},
 };
 
-use chrono::Utc;
+use chrono::{Duration, NaiveTime, Utc};
 use serde::Deserialize;
 use std::str::FromStr;
 
@@ -50,6 +50,7 @@ pub async fn create_leave_request(
 
     validate_create_leave_request(&payload)?;
     let leave_type = parse_leave_type(&payload.leave_type)?;
+    validate_annual_leave_duration(&leave_type, payload.start_time, payload.end_time)?;
     validate_leave_type_policy(&state, &payload).await?;
 
     let requested_minutes = match (payload.start_time, payload.end_time) {
@@ -307,6 +308,27 @@ fn acquisition_unit_to_model(
     }
 }
 
+/// 労基法 39 条 4 項: 年次有給休暇を分割できる最小の単位は 1 時間。
+///
+/// 分に切り捨てた `requested_minutes` では判定しない。秒の端数が 1 時間単位に見えてしまうため。
+fn validate_annual_leave_duration(
+    leave_type: &LeaveType,
+    start_time: Option<NaiveTime>,
+    end_time: Option<NaiveTime>,
+) -> Result<(), AppError> {
+    let (LeaveType::Annual, Some(start), Some(end)) = (leave_type, start_time, end_time) else {
+        return Ok(());
+    };
+    let duration = end - start;
+    if duration == Duration::hours(duration.num_hours()) {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest(
+            "annual hour leave must be requested in whole hours".into(),
+        ))
+    }
+}
+
 async fn validate_leave_type_policy(
     state: &AppState,
     payload: &CreateLeaveRequest,
@@ -388,6 +410,7 @@ pub async fn update_request(
         }
         let new_reason = upd.reason.or(updated.reason.clone());
         let now = Utc::now();
+        validate_annual_leave_duration(&new_type, updated.start_time, updated.end_time)?;
         updated.leave_type = new_type;
         updated.start_date = new_start;
         updated.end_date = new_end;

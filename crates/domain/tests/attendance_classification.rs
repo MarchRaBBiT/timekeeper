@@ -191,6 +191,43 @@ fn a_designated_weekday_that_is_a_workday_is_not_a_legal_holiday_after_midnight(
     assert_eq!(result[0].statutory_excess_minutes, 120);
 }
 
+#[test]
+fn work_after_a_legal_holiday_counts_the_daily_limit_from_the_start_of_the_shift() {
+    // 日曜 18:00-月曜 4:00 の 10 時間。24 時までの 6 時間が休日労働、
+    // 残る 4 時間のうち、開始から 8 時間を超えた 2 時間だけが法定外になる。
+    let sunday = non_working_day(
+        date(2026, 7, 12),
+        vec![interval(at(2026, 7, 12, 18, 0), at(2026, 7, 13, 4, 0))],
+    );
+    let monday = workday(date(2026, 7, 13), 480, Vec::new());
+
+    let result = classify_days(&[sunday, monday]);
+
+    assert_eq!(result[0].actual_minutes, 600);
+    assert_eq!(result[0].legal_holiday_minutes, 360);
+    assert_eq!(result[0].statutory_within_minutes, 120);
+    assert_eq!(result[0].statutory_excess_minutes, 120);
+}
+
+#[test]
+fn splitting_at_midnight_keeps_the_total_of_partial_minutes() {
+    // 土曜 23:00:30-日曜 1:00:30 の 120 分。分未満を断片ごとに切り捨てると 119 分になる。
+    let start = date(2026, 7, 11).and_hms_opt(23, 0, 30).expect("time");
+    let end = date(2026, 7, 12).and_hms_opt(1, 0, 30).expect("time");
+    let sunday = non_working_day(date(2026, 7, 12), Vec::new());
+
+    let result = classify_days(&[
+        workday(date(2026, 7, 11), 480, vec![interval(start, end)]),
+        sunday,
+    ]);
+
+    assert_eq!(result[0].actual_minutes, 120);
+    assert_eq!(
+        result[0].scheduled_minutes + result[0].legal_holiday_minutes,
+        120
+    );
+}
+
 // --- weekly statutory judgment (Decision 5) ----------------------------------
 
 fn full_week_of_480(days_of_week: &[NaiveDate]) -> Vec<ClassificationDayInput> {

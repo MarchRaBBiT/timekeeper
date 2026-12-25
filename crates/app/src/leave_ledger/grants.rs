@@ -376,8 +376,13 @@ fn evaluate_candidate(
     let Some(tenure_months) = scheduled_grant_tenure_months(hire_date, base_date) else {
         return Ok(skip_outcome(expired, new_entries, GrantSkipReason::NotDue));
     };
+    // 基準日の一致だけで判定しない。月末入社の基準日を 1 日早く計算していた頃の付与が残っていると、
+    // 同じ周期へ二重に付与してしまう。
     let already_granted = entries.iter().any(|entry| {
-        entry.kind == LeaveLedgerKind::Grant && entry.grant_base_date == Some(base_date)
+        entry.kind == LeaveLedgerKind::Grant
+            && entry.grant_base_date.is_some_and(|granted| {
+                granted == base_date || granted.succ_opt() == Some(base_date)
+            })
     });
     if already_granted {
         return Ok(skip_outcome(
