@@ -32,3 +32,8 @@ async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 utoipa = { version = "5", features = ["chrono", "uuid"] }
 uuid = { version = "1.0", features = ["v4", "serde"] }
+
+[profile.dev]
+# Not full debuginfo: it is ~90% of each integration test binary, and one binary is linked per
+# file in backend/tests. Not `false` either, because panic backtraces would lose line numbers.
+debug = "line-tables-only"

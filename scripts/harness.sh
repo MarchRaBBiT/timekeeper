@@ -231,20 +231,17 @@ run_worker_once() {
 
 run_clippy_backend() {
   log "stage=clippy-backend"
-  (cd "$ROOT_DIR" && cargo clean -p utoipa-swagger-ui)
   (cd "$ROOT_DIR" && cargo clippy -p timekeeper-backend --all-targets -- -D warnings)
 }
 
 run_clippy_frontend() {
   log "stage=clippy-frontend"
-  (cd "$ROOT_DIR" && cargo clean -p utoipa-swagger-ui)
   (cd "$ROOT_DIR" && cargo clippy -p timekeeper-frontend --all-targets -- -D warnings)
 }
 
 run_lint() {
   run_docs_check
   run_fmt_check
-  (cd "$ROOT_DIR" && cargo clean -p utoipa-swagger-ui)
   log "stage=clippy-workspace"
   (cd "$ROOT_DIR" && cargo clippy --all-targets -- -D warnings)
 }
